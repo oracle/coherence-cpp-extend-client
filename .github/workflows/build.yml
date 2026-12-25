@@ -154,7 +154,14 @@ jobs:
           tests/compatibility/extend-smoke.cpp -L "$lib_dir" -Wl,-rpath,"$lib_dir" \
           -lcoherence-debug -o "$RUNNER_TEMP/extend-smoke"
 
+        # The legacy image's server-cache-config.xml fixes the proxy serializer
+        # to Java. Its bundled default cache configuration can use POF.
+        cache_config=()
+        if [[ "$COHERENCE_VERSION" == 14.1.1-0-* ]]; then
+          cache_config=(-e COHERENCE_CACHECONFIG=coherence-cache-config.xml)
+        fi
         docker run --pull never --detach --network host --name coherence-ce-extend \
+          "${cache_config[@]}" \
           -e COHERENCE_CLUSTER=coherence-cpp-ci \
           -e COHERENCE_LOCALHOST=127.0.0.1 \
           -e COHERENCE_WKA=127.0.0.1 \
