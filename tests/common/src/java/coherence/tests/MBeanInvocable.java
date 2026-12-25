@@ -137,13 +137,16 @@ public class MBeanInvocable
     */
     protected static String getConnectionMember(MBeanServerProxy proxy, String sPattern)
         {
-        // Older Coherence proxies can list a local ObjectName but fail to read it.
+        // Some releases return JMX ObjectNames, while others return unqualified
+        // Coherence management names. Read each through its corresponding API.
         MBeanServer server = ManagementFactory.getPlatformMBeanServer();
         for (String sBean : proxy.queryNames(sPattern, null))
             {
             try
                 {
-                Object oValue = server.getAttribute(new ObjectName(sBean), "Member");
+                Object oValue = sBean.indexOf(':') >= 0
+                        ? server.getAttribute(new ObjectName(sBean), "Member")
+                        : proxy.getAttribute(sBean, "Member");
                 if (oValue != null)
                     {
                     Base.log("DBG: MBeanInvocable.run(); found Coherence Connection MBean " + sBean);
