@@ -54,8 +54,12 @@ jobs:
           archive=$(mktemp)
           trap 'rm -f "$archive"' EXIT
           mkdir -p "$tasks_dir"
-          curl --proto '=https' --fail --silent --show-error --retry 3 \
-            https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.18-bin.zip -o "$archive"
+          ant_zip=apache-ant-1.10.18-bin.zip
+          if ! curl --proto '=https' --fail --silent --show-error --connect-timeout 10 --max-time 90 --retry 2 \
+            "https://dlcdn.apache.org/ant/binaries/$ant_zip" -o "$archive"; then
+            curl --proto '=https' --fail --silent --show-error --connect-timeout 10 --max-time 90 --retry 2 \
+              "https://archive.apache.org/dist/ant/binaries/$ant_zip" -o "$archive"
+          fi
           (cd "$tools_dir" && jar xf "$archive")
           mv "$tools_dir/apache-ant-1.10.18" "$tools_dir/ant"
           chmod +x "$tools_dir/ant/bin/ant" "$tools_dir/ant/bin/antRun"
