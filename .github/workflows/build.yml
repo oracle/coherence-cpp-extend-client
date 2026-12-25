@@ -29,11 +29,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-    - name: Checkout
+    - &checkout
+      name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     # Install and set up dependencies/tools which are required by build
-    - name: Build Setup
+    - &build-setup
+      name: Build Setup
       run: |
         TMP_DIR=`mktemp -d /tmp/ci_build_XXXXXX`
 
@@ -53,7 +55,8 @@ jobs:
         mkdir -p tools/internal/common/cxxtest
         tar -xzf $TMP_DIR/cxxtest.tar.gz --strip-components=1 -C tools/internal/common/cxxtest
 
-    - name: Set up JDK
+    - &jdk
+      name: Set up JDK
       uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: 'oracle'
@@ -96,3 +99,94 @@ jobs:
       with:
         name: test-reports
         path: build/**/*tests.xml
+
+  ce-versions:
+    name: Resolve Coherence CE patches
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+    steps:
+    - *checkout
+    - name: Select the latest patch on each supported line
+      id: versions
+      run: |
+        matrix=$(python3 tests/scripts/coherence-releases.py)
+        printf '%s\n' "$matrix"
+        printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+
+  extend-compatibility:
+    name: Extend with CE ${{ matrix.version }}
+    needs: ce-versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.ce-versions.outputs.matrix) }}
+    env:
+      COHERENCE_VERSION: ${{ matrix.version }}
+      COHERENCE_IMAGE: ${{ matrix.image }}
+    steps:
+    - *checkout
+    - name: Pull the official Coherence CE image anonymously
+      env:
+        DOCKER_CONFIG: ${{ runner.temp }}/coherence-docker-config
+      run: |
+        if ! docker pull "$COHERENCE_IMAGE"; then
+          printf 'Unable to pull required Coherence CE image %s\n' "$COHERENCE_IMAGE" >&2
+          exit 1
+        fi
+
+    - *build-setup
+    - *jdk
+
+    - name: Build the C++ client and the selected CE test fixtures
+      run: |
+        . ./bin/cfglocal.sh
+        ant -f prj/coherence/build.xml -Dextra=-Wno-error build
+        ant -f prj/tests/functional/build.xml -Dextra=-Wno-error \
+          -Dbuild.version_maven="$COHERENCE_VERSION" build
+
+    - name: Run a C++ Extend cache operation on the official image
+      run: |
+        lib_dir="$PWD/build/lib/linux/x64/debug"
+        g++ -std=c++17 -I include/public -I build/include/linux/x64/debug/public \
+          tests/compatibility/extend-smoke.cpp -L "$lib_dir" -Wl,-rpath,"$lib_dir" \
+          -lcoherence-debug -o "$RUNNER_TEMP/extend-smoke"
+
+        docker run --pull never --detach --network host --name coherence-ce-extend \
+          -e COHERENCE_CLUSTER=coherence-cpp-ci \
+          -e COHERENCE_LOCALHOST=127.0.0.1 \
+          -e COHERENCE_WKA=127.0.0.1 \
+          -e COHERENCE_EXTEND_ADDRESS=127.0.0.1 \
+          -e COHERENCE_EXTEND_SERIALIZER=pof \
+          -e COHERENCE_SERIALIZER=pof \
+          "$COHERENCE_IMAGE"
+        trap 'docker rm -f coherence-ce-extend >/dev/null' EXIT
+        for ((attempt = 0; attempt < 90; attempt++)); do
+          if [[ "$(docker inspect -f '{{.State.Running}}' coherence-ce-extend)" != true ]]; then
+            break
+          fi
+          if (: </dev/tcp/127.0.0.1/20000) 2>/dev/null; then
+            if timeout 45 "$RUNNER_TEMP/extend-smoke" tests/compatibility/extend-cache-config.xml; then
+              exit 0
+            fi
+            break
+          fi
+          sleep 1
+        done
+        printf 'Extend cache operation failed for %s on 127.0.0.1:20000\n' "$COHERENCE_IMAGE" >&2
+        docker logs --tail 150 coherence-ce-extend >&2
+        exit 1
+
+    - name: Run the custom Extend functional fixtures
+      run: |
+        . ./bin/cfglocal.sh
+        ant -f prj/tests/functional/build.xml -Dbuild.version_maven="$COHERENCE_VERSION" test
+
+    - name: Capture fixture logs
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      if: failure()
+      with:
+        name: extend-logs-${{ matrix.version }}
+        path: build/**/*.log
