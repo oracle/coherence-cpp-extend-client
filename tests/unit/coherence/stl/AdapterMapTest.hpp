@@ -32,6 +32,25 @@ class AdapterMapTest : public CxxTest::TestSuite
             TS_ASSERT(m[vsKey] == vnVal);
             }
 
+        void testSwapAndReassign()
+            {
+            typedef adapter_map<String::View, Integer32::View> Adapter;
+            Map::Handle hFirst = HashMap::create();
+            Map::View vSecond = HashMap::create();
+            Adapter first(hFirst);
+            Adapter second(vSecond);
+
+            first.swap(second);
+            TS_ASSERT_EQUALS(static_cast<const Adapter&>(first).delegate(), vSecond);
+            TS_ASSERT_THROWS(first.delegate(), UnsupportedOperationException::View);
+            TS_ASSERT_EQUALS(second.delegate(), hFirst);
+
+            first = second;
+            TS_ASSERT_EQUALS(first.delegate(), hFirst);
+            second = Map::Holder(vSecond);
+            TS_ASSERT_EQUALS(static_cast<const Adapter&>(second).delegate(), vSecond);
+            }
+
         void testBoxing()
             {
             adapter_map<String::View, BoxHandle<Integer32 const> > m(HashMap::create());
