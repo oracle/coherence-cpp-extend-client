@@ -37,7 +37,7 @@ jobs:
           if [ "$OL_RELEASE" = 8 ]; then
             compiler=gcc-toolset-15-gcc-c++
           fi
-          dnf install -y "$compiler" /usr/bin/curl git gzip java-21-openjdk-devel tar unzip
+          dnf install -y "$compiler" /usr/bin/curl git gzip java-21-openjdk-devel tar
 
       - &checkout
         name: Checkout
@@ -56,8 +56,9 @@ jobs:
           mkdir -p "$tasks_dir"
           curl --proto '=https' --fail --silent --show-error --retry 3 \
             https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.18-bin.zip -o "$archive"
-          unzip -q "$archive" -d "$tools_dir"
+          (cd "$tools_dir" && jar xf "$archive")
           mv "$tools_dir/apache-ant-1.10.18" "$tools_dir/ant"
+          chmod +x "$tools_dir/ant/bin/ant" "$tools_dir/ant/bin/antRun"
           curl --proto '=https' --fail --silent --show-error --retry 3 \
             https://repo.maven.apache.org/maven2/ant-contrib/ant-contrib/1.0b3/ant-contrib-1.0b3.jar \
             -o "$tasks_dir/ant-contrib-1.0b3.jar"
