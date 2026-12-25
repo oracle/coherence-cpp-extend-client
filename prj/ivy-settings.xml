@@ -12,6 +12,7 @@
     <chain name="${ivy.artifactory.name}">
       <ibiblio name="${ivy.path.internal}" m2compatible="true" root="${ivy.artifactory.server.internal}/${ivy.path.internal}"/>
       <ibiblio name="${ivy.path.public}" m2compatible="true" root="${ivy.artifactory.server.public}/${ivy.path.public}"/>
+      <ibiblio name="sonatype-snapshots" m2compatible="true" root="${ivy.snapshots.url}"/>
     </chain>
   </resolvers>
 </ivy-settings>
