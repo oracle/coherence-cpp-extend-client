@@ -42,7 +42,7 @@ int main(int argc, char* argv[])
         std::cout << "Coherence Extend cache put, get and remove passed" << std::endl;
         return 0;
         }
-    catch (Exception::View error)
+    catch (const Exception::View& error)
         {
         std::cerr << error << std::endl;
         return 1;
