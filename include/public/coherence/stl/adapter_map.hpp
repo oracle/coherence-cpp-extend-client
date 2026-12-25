@@ -8,6 +8,7 @@
 #define COH_ADAPTER_MAP_HPP
 
 #include "coherence/lang.ns"
+#include "coherence/lang/MemberHolder.hpp"
 
 #include "coherence/util/Collection.hpp"
 #include "coherence/util/Collections.hpp"
@@ -339,7 +340,7 @@ class adapter_map
         */
         this_type& operator=(const this_type& that)
             {
-            initialize(f_ohMap, (Map::Holder) that.f_ohMap);
+            f_ohMap = that.f_ohMap;
             return *this;
             }
 
@@ -348,7 +349,7 @@ class adapter_map
         */
         this_type& operator=(Map::Holder ohMap)
             {
-            initialize(f_ohMap, ohMap);
+            f_ohMap = ohMap;
             return *this;
             }
 
@@ -607,7 +608,9 @@ class adapter_map
         */
         void swap(this_type& x)
             {
-            std::swap(f_ohMap, x.f_ohMap);
+            Map::Holder ohThis = f_ohMap;
+            f_ohMap = x.f_ohMap;
+            x.f_ohMap = ohThis;
             }
 
 
@@ -722,7 +725,7 @@ class adapter_map
         /**
         * The Coherence Map that is delegated by the adapter_map.
         */
-        FinalHolder<Map> f_ohMap;
+        MemberHolder<Map> f_ohMap;
     };
 
 //operators:
@@ -1447,9 +1450,11 @@ COH_CLOSE_NAMESPACE // impl
 */
 template<class K, class V>
 class adapter_map<K,V>::hasher
-        : public std::unary_function<key_type, size32_t>
     {
     public:
+        typedef key_type argument_type;
+        typedef size32_t result_type;
+
         /**
         * Determine a hash code corresponding to a given key object.
         *
@@ -1471,9 +1476,12 @@ class adapter_map<K,V>::hasher
 */
 template<class K, class V>
 class adapter_map<K,V>::key_equal
-        : public std::binary_function<key_type, key_type, bool>
     {
     public:
+        typedef key_type first_argument_type;
+        typedef key_type second_argument_type;
+        typedef bool result_type;
+
         /**
         * Compare two key objects for equality.
         *

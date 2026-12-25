@@ -219,12 +219,7 @@
     <antcall target="dist.release"/>
   </target>
 
-  <!-- Create and test an additional library (e.g. STLport) to add to the kit
-
-       Sample usage:
-       ant -Dbuild.official=true -Dbuild.type=release -Dbuild.number=1234
-           -Dcc.stlport=true -D-Ddist.libdirname=stlport kit.addlibrary
-  -->
+  <!-- Create and test an additional library to add to the kit. -->
   <target name="kit.addlibrary" description="Add an alternate library to the kit.">
 
     <!-- clean coherence - object files only -->

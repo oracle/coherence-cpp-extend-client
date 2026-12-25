@@ -80,9 +80,31 @@ for further details.
 
 # <a name="build"></a>Building
 
+## Native platform support
+
+The native client and applications using its SDK require C++17 or later.
+
+| Platform | Runtime targets | SDK toolchains |
+| --- | --- | --- |
+| Linux | Oracle Linux and RHEL 8.10, 9, and 10 on x86-64 and AArch64, with current OS updates | GCC Toolset 15 on 8.10, system GCC 11 on 9, and system GCC 14 on 10 |
+| Windows | Windows 11 x64 on serviced releases, and Windows Server 2022 and 2025 x64 | Visual Studio 2022 17.14 (MSVC v143) and a serviced Visual Studio 2026 release (MSVC v145) |
+| macOS | Sequoia 15, Tahoe 26, and Golden Gate 27 on Apple silicon, with current OS updates | Xcode 27 with Apple Clang, building on macOS Tahoe 26.6 or later |
+
+The Windows x86 build remains available for existing 32-bit consumers pending
+retirement. Solaris, 32-bit Linux, Intel macOS, and macOS 14 and earlier are
+outside the new release matrix. GCC 4.8, stock GCC 8, Visual Studio 2019 and
+earlier, and Xcode 15 and 16 are retired as SDK toolchains.
+
+For releases, build each Linux architecture on Oracle Linux 8.10 with
+`gcc-toolset-15` enabled. Verify that the same binary loads and an SDK consumer
+runs with the stock `glibc` and `libstdc++` on each supported OS line. On Windows,
+build release binaries with MSVC v143 and build SDK consumers with both MSVC
+toolsets. On macOS, use Xcode 27 and the build's macOS 15.0 deployment target,
+then run the release binary on macOS 15, 26, and 27.
+
 ## Prerequisites
 
-1. A supported hardware platform and C++ compiler. See [Supported Environments for Coherence C++ Client](https://docs.oracle.com/en/middleware/standalone/coherence/14.1.1.0/install/installing-client-distribution.html#GUID-49C698DD-D34A-416D-A71C-566C32824CEA).
+1. A platform and C++17 compiler from the [native platform matrix](#native-platform-support).
 1. Java 21 JDK
 1. Apache Ant 1.10.18 or later in the 1.10 series
 1. [Ant-Contrib](https://central.sonatype.com/artifact/ant-contrib/ant-contrib/1.0b3) version 1.0b3
@@ -276,16 +298,16 @@ int main()
 
 Compile `HelloCoherence.cpp` using the Coherence for C++ header files and shared library:
 
-Using GCC on Linux and macOS:
+Using GCC on Linux or Apple Clang on macOS:
 
 ```shell script
-g++ -Idist/14.1.2.0.0b0/include -lcoherence -L dist/14.1.2.0.0b0/lib -o HelloCoherence HelloCoherence.cpp
+g++ -std=c++17 -Idist/14.1.2.0.0b0/include HelloCoherence.cpp -Ldist/14.1.2.0.0b0/lib -lcoherence -o HelloCoherence
 ```
 
 From a Visual Studio native tools command prompt on Windows:
 
 ```shell script
-cl -Idist\14.1.2.0.0b0\include dist\14.1.2.0.0b0\lib\coherence.lib -o HelloCoherence HelloCoherence.cpp
+cl /std:c++17 /Zc:__cplusplus /EHsc /Idist\14.1.2.0.0b0\include HelloCoherence.cpp dist\14.1.2.0.0b0\lib\coherence.lib /Fe:HelloCoherence.exe
 ```
 
 ## Start a Coherence server

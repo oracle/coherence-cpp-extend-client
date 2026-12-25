@@ -60,7 +60,7 @@ extern int64_t update64(int64_t& lAtomic, int64_t lAssume, int64_t lNew);
 
 int64_t update64(int64_t& lAtomic, int64_t lAssume, int64_t lNew)
     {
-    register int64_t lResult;
+    int64_t lResult;
 
     // cmpxchg compares the destination operand (%1 - m_lAtomic) with
     // the values in RAX (a - lAssume). If they are equal, the
