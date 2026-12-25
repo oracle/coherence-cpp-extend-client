@@ -22,6 +22,10 @@ import com.tangosol.net.management.Registry;
 import com.tangosol.util.Base;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
+
+import javax.management.MBeanServer;
+import javax.management.ObjectName;
 
 /**
 * Invocable implementation that queries the Member attribute of the
@@ -133,11 +137,13 @@ public class MBeanInvocable
     */
     protected static String getConnectionMember(MBeanServerProxy proxy, String sPattern)
         {
+        // Older Coherence proxies can list a local ObjectName but fail to read it.
+        MBeanServer server = ManagementFactory.getPlatformMBeanServer();
         for (String sBean : proxy.queryNames(sPattern, null))
             {
             try
                 {
-                Object oValue = proxy.getAttribute(sBean, "Member");
+                Object oValue = server.getAttribute(new ObjectName(sBean), "Member");
                 if (oValue != null)
                     {
                     Base.log("DBG: MBeanInvocable.run(); found Coherence Connection MBean " + sBean);
