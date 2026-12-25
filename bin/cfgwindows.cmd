@@ -21,7 +21,7 @@ rem
 ::     ANT_HOME      e.g. C:\dev\main.cpp\tools\common\ant
 ::     CLASSPATH     e.g.
 ::     LINKER_HOME   e.g.
-::     MSVC_VER      e.g. vs2013
+::     MSVC_VER      e.g. 2022
 ::     PATH          e.g. %ANT_HOME%\bin;%PATH%
 ::     PERL5LIB      e.g.
 ::
@@ -90,16 +90,15 @@ echo DEV_ROOT     = %DEV_ROOT%
 set "ANT_HOME=%DEV_ROOT%\tools\internal\common\ant"
 
 :: --------------------------------------------------------------------------------------------
-:: Determine architecture
-::
-:: VS2017 uses "x64" other versions use "X64"
+:: Determine architecture from the Native Tools command prompt.
 :: --------------------------------------------------------------------------------------------
-if "%PLATFORM%"=="X64" (
+if /i "%VSCMD_ARG_TGT_ARCH%"=="x64" (
   set arch=x64
-) else if "%PLATFORM%"=="x64" (
-  set arch=x64
-) else (
+) else if /i "%VSCMD_ARG_TGT_ARCH%"=="x86" (
   set arch=x86
+) else (
+  echo Run this script from an x64 or x86 Native Tools command prompt.
+  goto exit_err
 )
 
 :: --------------------------------------------------------------------------------------------
@@ -115,37 +114,14 @@ set PERL5LIB=
 :: --------------------------------------------------------------------------------------------
 :: Determine MSVC version
 :: --------------------------------------------------------------------------------------------
-if "x%VisualStudioVersion%"=="x" (
-  echo Environment variable VisualStudioVersion not set.
-  echo Assuming VS 2010...
-  set MSVC_VER=2010
+if "%VisualStudioVersion%"=="18.0" (
+  set MSVC_VER=2026
 ) else if "%VisualStudioVersion%"=="17.0" (
   set MSVC_VER=2022
-) else if "%VisualStudioVersion%"=="16.0" (
-  set MSVC_VER=2019
-) else if "%VisualStudioVersion%"=="15.0" (
-  set MSVC_VER=2017
-) else if "%VisualStudioVersion%"=="14.0" (
-  set MSVC_VER=2015
-) else if "%VisualStudioVersion%"=="12.0" (
-  set MSVC_VER=2013
-) else if "%VisualStudioVersion%"=="11.0" (
-  set MSVC_VER=2012
 ) else (
-  echo Unknown or unsupported Visual Studio Version.
+  echo Run this script from a Visual Studio 2022 or 2026 Native Tools command prompt.
   echo Environment variable VisualStudioVersion=%VisualStudioVersion%.
   goto exit_err
-)
-
-:: --------------------------------------------------------------------------------------------
-:: Use the 64 bit link.exe for VS2013 and 2012 32 bit builds
-:: --------------------------------------------------------------------------------------------
-if "%arch%"=="x86" (
-  if "%MSVC_VER%"=="2013" (
-    set "LINKER_HOME=%VCINSTALLDIR%bin\amd64"
-  ) else if "%MSVC_VER%"=="2012" (
-    set "LINKER_HOME=%VCINSTALLDIR%bin\amd64"
-  )
 )
 
 :: --------------------------------------------------------------------------------------------

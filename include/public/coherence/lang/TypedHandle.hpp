@@ -311,9 +311,12 @@ class TypedHandle
         */
         template<class RT>
         class value_less_functor
-            : public std::binary_function<RT, RT, bool>
             {
             public:
+                typedef RT first_argument_type;
+                typedef RT second_argument_type;
+                typedef bool result_type;
+
                 /**
                 * Compare values pointed by the specified handles with
                 * "less-than" operator.
@@ -331,9 +334,12 @@ class TypedHandle
         */
         template<class RT>
         class value_equal_functor
-            : public std::binary_function<RT, RT, bool>
             {
             public:
+                typedef RT first_argument_type;
+                typedef RT second_argument_type;
+                typedef bool result_type;
+
                 /**
                 * Compare values pointed by the specified handles for
                 * equality.
@@ -351,9 +357,11 @@ class TypedHandle
         */
         template<class RT>
         class value_hash_functor
-            : public std::unary_function<RT, size32_t>
             {
             public:
+                typedef RT argument_type;
+                typedef size32_t result_type;
+
                 // parameters for MS style hash table
                 enum {bucket_size = 4, min_buckets = 8};
 
@@ -390,9 +398,11 @@ class TypedHandle
         * and MS style hash containers.
         */
         template<class RT> class identity_hash_functor
-            : public std::unary_function<RT, size32_t>
             {
             public:
+            typedef RT argument_type;
+            typedef size32_t result_type;
+
             // parameters for MS style hash table
             enum {bucket_size = 4, min_buckets = 8};
 

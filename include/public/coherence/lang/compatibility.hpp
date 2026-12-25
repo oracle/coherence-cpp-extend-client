@@ -11,6 +11,14 @@
 
 #include <typeinfo>
 
+#if defined(_MSVC_LANG)
+#   if _MSVC_LANG < 201703L
+#       error "Coherence for C++ requires C++17 or later (/std:c++17)."
+#   endif
+#elif __cplusplus < 201703L
+#   error "Coherence for C++ requires C++17 or later (-std=c++17)."
+#endif
+
 // ----- identify operating system ------------------------------------------
 
 #if defined(_WIN32)
@@ -390,15 +398,9 @@ COH_CLOSE_NAMESPACE2
 #endif
 
 /**
- * Macro to use appropriate C++ language specific smart pointer.
- *
- * std::auto_ptr is deprecated in C++11 and its use may throw compiler warnings.
+ * Smart pointer alias retained for existing client source.
  */
-#if defined(__GXX_EXPERIMENTAL_CXX0X__) || __cplusplus >= 201103L
-#   define COH_AUTO_PTR std::unique_ptr
-#else
-#   define COH_AUTO_PTR std::auto_ptr
-#endif
+#define COH_AUTO_PTR std::unique_ptr
 
 // ----- fixed size types ---------------------------------------------------
 

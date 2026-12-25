@@ -1447,9 +1447,11 @@ COH_CLOSE_NAMESPACE // impl
 */
 template<class K, class V>
 class adapter_map<K,V>::hasher
-        : public std::unary_function<key_type, size32_t>
     {
     public:
+        typedef key_type argument_type;
+        typedef size32_t result_type;
+
         /**
         * Determine a hash code corresponding to a given key object.
         *
@@ -1471,9 +1473,12 @@ class adapter_map<K,V>::hasher
 */
 template<class K, class V>
 class adapter_map<K,V>::key_equal
-        : public std::binary_function<key_type, key_type, bool>
     {
     public:
+        typedef key_type first_argument_type;
+        typedef key_type second_argument_type;
+        typedef bool result_type;
+
         /**
         * Compare two key objects for equality.
         *

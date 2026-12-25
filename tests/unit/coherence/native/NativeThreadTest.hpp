@@ -10,11 +10,10 @@
 #include "private/coherence/native/NativeCondition.hpp"
 #include "private/coherence/native/NativeThread.hpp"
 
-#include <iostream>
+#include <memory>
 
 using namespace coherence::lang;
 using namespace coherence::native;
-using namespace std;
 
 class NativeRunnable
     : public class_spec<NativeRunnable,
@@ -52,7 +51,7 @@ class NativeThreadTest : public CxxTest::TestSuite
 
         void testStart()
             {
-            auto_ptr<NativeCondition> pCondition(NativeCondition::create());
+            std::unique_ptr<NativeCondition> pCondition(NativeCondition::create());
 
             pCondition->lock();
                 {

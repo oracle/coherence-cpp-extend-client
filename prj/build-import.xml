@@ -148,14 +148,7 @@
   <condition property="display.cc" value="llvm-clang">
     <isset property="env.os.osx"/>
   </condition>
-
-  <!-- Solaris -->
-  <condition property="env.os.solaris">
-    <os name="SunOS"/>
-  </condition>
-  <condition property="env.os" value="solaris">
-    <isset property="env.os.solaris"/>
-  </condition>
+  <property name="macos.deployment.target" value="15.0"/>
 
   <!-- Windows -->
   <condition property="env.os.windows">
@@ -171,36 +164,34 @@
 
   <!-- Linux -->
   <condition property="env.os.linux">
-    <and>
-      <os family="Unix"/>
-      <not>
-        <or>
-          <isset property="env.os.osx"/>
-          <isset property="env.os.solaris"/>
-        </or>
-      </not>
-    </and>
+    <os name="Linux"/>
   </condition>
   <condition property="env.os" value="linux">
     <isset property="env.os.linux"/>
   </condition>
 
-  <!-- x86 -->
+  <!-- Windows x86 target. Use the MSVC target architecture, not the JDK architecture. -->
   <condition property="env.arch.x86">
-    <or>
-      <os arch="x86"/>
-      <os arch="i386"/>
-    </or>
-  </condition>
-  <condition property="env.arch" value="x86">
-    <isset property="env.arch.x86"/>
+    <and>
+      <isset property="env.os.windows"/>
+      <equals arg1="${env.arch}" arg2="x86"/>
+    </and>
   </condition>
 
   <!-- x64 -->
   <condition property="env.arch.x64">
     <or>
-      <os arch="amd64"/>
-      <os arch="x86_64"/>
+      <and>
+        <isset property="env.os.windows"/>
+        <equals arg1="${env.arch}" arg2="x64"/>
+      </and>
+      <and>
+        <not><isset property="env.os.windows"/></not>
+        <or>
+          <os arch="amd64"/>
+          <os arch="x86_64"/>
+        </or>
+      </and>
     </or>
   </condition>
   <condition property="env.arch" value="x64">
@@ -209,35 +200,13 @@
 
   <!-- aarch64 -->
   <condition property="env.arch.aarch64">
-    <os arch="aarch64"/>
+    <or>
+      <os arch="aarch64"/>
+      <os arch="arm64"/>
+    </or>
   </condition>
   <condition property="env.arch" value="aarch64">
     <isset property="env.arch.aarch64"/>
-  </condition>
-
-  <!-- sparc v9 32b -->
-  <condition property="env.arch.sparc32">
-    <and>
-      <os arch="sparc"/>
-      <equals arg1="${sun.arch.data.model}" arg2="32"/>
-    </and>
-  </condition>
-  <condition property="env.arch" value="sparc32">
-    <isset property="env.arch.sparc32"/>
-  </condition>
-
-  <!-- sparc v9 64b -->
-  <condition property="env.arch.sparc64">
-    <and>
-      <os arch="sparc"/>
-      <or>
-        <equals arg1="${sun.arch.data.model}" arg2="64"/>
-        <equals arg1="${env.arch}"            arg2="sparc64"/>
-      </or>
-    </and>
-  </condition>
-  <condition property="env.arch" value="sparc64">
-    <isset property="env.arch.sparc64"/>
   </condition>
 
   <!-- Set platorm-specific build directory properties -->
@@ -270,10 +239,6 @@
       <equals arg1="${env.os}" arg2="osx"/>
     </or>
   </condition>
-  <condition property="build.cc" value="sunpro">
-    <equals arg1="${env.os}" arg2="solaris"/>
-  </condition>
-
   <!-- Set the OS display name -->
   <condition property="display.os" value="macos">
     <isset property="env.os.osx"/>
@@ -361,87 +326,49 @@
   <target name="cc">
     <property name="cc.name" value="${build.artifact}"/>
 
+    <fail message="Unsupported native build target: ${os.name} ${os.arch}. See the platform matrix in README.md.">
+      <condition>
+        <not>
+          <or>
+            <and>
+              <isset property="env.os.linux"/>
+              <or>
+                <isset property="env.arch.x64"/>
+                <isset property="env.arch.aarch64"/>
+              </or>
+            </and>
+            <and>
+              <isset property="env.os.osx"/>
+              <isset property="env.arch.aarch64"/>
+            </and>
+            <and>
+              <isset property="env.os.windows"/>
+              <or>
+                <isset property="env.arch.x64"/>
+                <isset property="env.arch.x86"/>
+              </or>
+            </and>
+          </or>
+        </not>
+      </condition>
+    </fail>
+
     <!-- Configure compiler -->
     <if>
-      <or>
-        <isset property="env.os.solaris"/>
-        <isset property="env.cc.sunpro"/>
-      </or>
+      <isset property="env.os.windows"/>
       <then>
-        <property name="cc.compiler" value="CC"/>
-        <property name="cc.sunpro"   value="true"/>
+        <property name="cc.compiler" value="msvc"/>
+        <property name="cc.msvc"     value="true"/>
         <if>
           <istrue value="${cc.debug}"/>
           <then>
-            <property name="cc.sunpro.debug" value="true"/>
+            <property name="cc.msvc.debug" value="true"/>
           </then>
           <else>
-            <property name="cc.sunpro.release" value="true"/>
+            <property name="cc.msvc.release" value="true"/>
           </else>
         </if>
-        <if>
-          <equals arg1="${env.arch}" arg2="sparc64" trim="true"/>
-          <then>
-            <property name="cc.sunpro.m64"     value="true"/>
-            <property name="cc.sunpro.sparc64" value="true"/>
-          </then>
-          <elseif>
-            <equals arg1="${env.arch}" arg2="sparc32" trim="true"/>
-            <then>
-              <property name="cc.sunpro.m32"     value="true"/>
-              <property name="cc.sunpro.sparc32" value="true"/>
-            </then>
-          </elseif>
-          <elseif>
-            <equals arg1="${env.arch}" arg2="x64" trim="true"/>
-            <then>
-              <property name="cc.sunpro.m64" value="true"/>
-              <property name="cc.sunpro.x64" value="true"/>
-            </then>
-          </elseif>
-          <elseif>
-            <equals arg1="${env.arch}" arg2="x86" trim="true"/>
-            <then>
-              <property name="cc.sunpro.m32" value="true"/>
-              <property name="cc.sunpro.x86" value="true"/>
-            </then>
-          </elseif>
-         </if>
       </then>
-      <elseif>
-        <isset property="env.os.windows"/>
-        <then>
-          <property name="cc.compiler" value="msvc"/>
-          <property name="cc.msvc"     value="true"/>
-          <if>
-            <istrue value="${cc.debug}"/>
-            <then>
-              <property name="cc.msvc.debug" value="true"/>
-            </then>
-            <else>
-              <property name="cc.msvc.release" value="true"/>
-            </else>
-          </if>
-          <if>
-            <equals arg1="${build.cc}" arg2="vs2013"/>
-            <then>
-              <property name="cc.msvc.2013" value="true"/>
-            </then>
-            <elseif>
-              <equals arg1="${build.cc}" arg2="vs2012"/>
-              <then>
-                <property name="cc.msvc.2012" value="true"/>
-              </then>
-            </elseif>
-            <elseif>
-              <equals arg1="${build.cc}" arg2="vs2010"/>
-              <then>
-                <property name="cc.msvc.2010" value="true"/>
-              </then>
-            </elseif>
-          </if>
-        </then>
-      </elseif>
       <else>
         <property name="cc.compiler" value="g++"/>
         <property name="cc.g++"      value="true"/>
@@ -461,13 +388,6 @@
             <property name="cc.g++.m64" value="true"/>
             <property name="cc.g++.x64" value="true"/>
           </then>
-          <elseif>
-            <equals arg1="${env.arch}" arg2="x86" trim="true"/>
-            <then>
-              <property name="cc.g++.m32" value="true"/>
-              <property name="cc.g++.x86" value="true"/>
-            </then>
-          </elseif>
          </if>
       </else>
     </if>
@@ -610,7 +530,8 @@
               optimize="${cc.optimize}"
               rtti="${cc.rtti}"
               warnings="${cc.warnings}">
-      <compilerarg if="cc.g++"          value="-ansi"/>
+      <compilerarg if="cc.g++"          value="-std=c++17"/>
+      <compilerarg if="env.os.osx"      value="-mmacosx-version-min=${macos.deployment.target}"/>
       <compilerarg if="cc.g++"          value="-pedantic"/>
       <compilerarg if="cc.g++"          value="-fno-stack-protector"/>
       <compilerarg if="cc.g++"          value="-Werror"/>
@@ -624,9 +545,8 @@
       <compilerarg if="cc.g++"          value="-Wfloat-equal"/>
       <compilerarg if="cc.g++"          value="-mtune=generic"/>
       <compilerarg if="cc.g++.m64"      value="-m64"/>
-      <compilerarg if="cc.g++.m32"      value="-m32"/>
-      <compilerarg if="cc.g++.m32"      value="-march=i686"/> <!-- the 32b gcc build requires at least a pentium-pro (to get CAS support), i.e. it won't work on 386 & 486 -->
-      <compilerarg if="cc.c++11"        value="-std=c++0x"/>  <!-- must be set after the other GCC flags -->
+      <compilerarg if="cc.msvc"         value="/std:c++17"/>
+      <compilerarg if="cc.msvc"         value="/Zc:__cplusplus"/>
       <compilerarg if="cc.msvc"         value="/Oi" unless="env.arch.x86" />
       <compilerarg if="cc.msvc"         value="/Oy-"/>
       <compilerarg if="cc.msvc"         value="/WX"/> <!-- warn as error -->
@@ -634,17 +554,6 @@
       <compilerarg if="cc.msvc"         value="/D_CRT_SECURE_NO_WARNINGS"/>
       <compilerarg if="cc.msvc"         value="/Zi"/>
       <compilerarg if="cc.msvc"         value="/bigobj"/>
-      <compilerarg if="cc.stlport"      value="-library=stlport4"/>
-      <compilerarg if="cc.sunpro"       value="-errtags=yes"/>
-      <compilerarg if="cc.sunpro"       value="-errwarn"/>
-      <compilerarg if="cc.sunpro"       value="-erroff=notemsource,inllargeuse,inllargeint"/>
-      <compilerarg if="cc.sunpro"       value="-features=tmplife"/>
-      <compilerarg if="cc.sunpro"       value="-Qoption"/>
-      <compilerarg if="cc.sunpro"       value="ccfe"/>
-      <compilerarg if="cc.sunpro"       value="-features=no%rvalueref"/>
-      <compilerarg if="cc.sunpro"       value="-D_POSIX_PTHREAD_SEMANTICS"/>
-      <compilerarg if="cc.sunpro.m64"   value="-m64"/>
-      <compilerarg if="cc.sunpro.m32"   value="-m32"/>
 
       <defineset if="cc.define" define="${cc.define}">
           <define name="COH_BUILD_INFO" value="${build.number}"/>
@@ -696,12 +605,9 @@
             <env key="PATH" path="${project.linker.path}"/>
             <linkerarg if="env.os.linux"   value="--hash-style=sysv"/>
             <linkerarg if="env.os.linux"   value="--export-dynamic"/>
+            <linkerarg if="env.os.osx"     value="-mmacosx-version-min=${macos.deployment.target}"/>
             <linkerarg if="env.os.windows" value="/expectedoutputsize:100000000"/>
             <linkerarg if="cc.g++.m64"     value="-m64"/>
-            <linkerarg if="cc.g++.m32"     value="-m32"/>
-            <linkerarg if="cc.stlport"     value="-library=stlport4"/>
-            <linkerarg if="cc.sunpro.m64"  value="-m64"/>
-            <linkerarg if="cc.sunpro.m32"  value="-m32"/>
             <!-- generate PDB for release builds -->
             <linkerarg if="cc.msvc.release" value="/DEBUG"/>
             <linkerarg if="cc.msvc.release" value="/OPT:ICF"/>
@@ -709,8 +615,6 @@
             <libset if="cc.libs" dir="${cc.lib.dir}" libs="${cc.libs}"/>
             <syslibset if="env.os.linux"   libs="pthread dl"/>
             <syslibset if="env.os.osx"     libs="c++"/>
-            <syslibset if="env.cc.sunpro"  libs="demangle"/>
-            <syslibset if="env.os.solaris" libs="demangle socket posix4"/>
             <syslibset if="env.os.windows" libs="ws2_32 Advapi32"/>
           </linker>
           <versioninfo if="cc.description"

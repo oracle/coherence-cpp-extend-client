@@ -94,14 +94,6 @@ _PATH=$PATH
 ANT_HOME=$DEV_ROOT/tools/internal/common/ant
 
 #
-# Set CC_HOME
-#
-if [ $(uname) == "SunOS" ]; then
-  CC_HOME=/opt/SunProd/studio12u1/p11/sunstudio12.1
-  # else - assume the compiler is already in the PATH on other platforms
-fi
-
-#
 # Set JAVA_HOME
 #
 if [ ! -d "$JAVA_HOME" ]; then
@@ -164,9 +156,6 @@ case $(uname) in
     ;;
   "Linux")
     g++ --version
-    ;;
-  "SunOS")
-    $CC_HOME/bin/version $CC_HOME/bin/CC
     ;;
 esac
 echo

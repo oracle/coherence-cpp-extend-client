@@ -1,0 +1,120 @@
+# Copyright (c) 2026, Oracle and/or its affiliates.
+#
+# Licensed under the Universal Permissive License v 1.0 as shown at
+# https://oss.oracle.com/licenses/upl.
+
+name: Native SDK Builds
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/native-platforms.yml'
+      - 'bin/**'
+      - 'include/**'
+      - 'prj/**'
+      - 'src/**'
+      - 'tools/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  oracle-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['8', '9', '10']
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+    runs-on: ${{ matrix.runner }}
+    container: oraclelinux:${{ matrix.release }}
+    steps:
+      - name: Install build packages
+        env:
+          OL_RELEASE: ${{ matrix.release }}
+        run: |
+          compiler=gcc-c++
+          if [ "$OL_RELEASE" = 8 ]; then
+            compiler=gcc-toolset-15-gcc-c++
+          fi
+          dnf install -y "$compiler" /usr/bin/curl git gzip java-21-openjdk-devel tar unzip
+
+      - &checkout
+        name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - &ant
+        name: Install Ant and C++ build tasks
+        shell: bash
+        run: |
+          tools_dir=tools/internal/common
+          tasks_dir="$tools_dir/ant-contrib/lib"
+          archive=$(mktemp)
+          trap 'rm -f "$archive"' EXIT
+          mkdir -p "$tasks_dir"
+          curl --proto '=https' --fail --silent --show-error --retry 3 \
+            https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.18-bin.zip -o "$archive"
+          unzip -q "$archive" -d "$tools_dir"
+          mv "$tools_dir/apache-ant-1.10.18" "$tools_dir/ant"
+          curl --proto '=https' --fail --silent --show-error --retry 3 \
+            https://repo.maven.apache.org/maven2/ant-contrib/ant-contrib/1.0b3/ant-contrib-1.0b3.jar \
+            -o "$tasks_dir/ant-contrib-1.0b3.jar"
+          curl --proto '=https' --fail --silent --show-error --retry 3 \
+            https://repo.maven.apache.org/maven2/ant-contrib/cpptasks/1.0b5/cpptasks-1.0b5.jar \
+            -o "$tasks_dir/cpptasks-1.0b5.jar"
+
+      - name: Build the client and check the public headers
+        shell: bash
+        env:
+          OL_RELEASE: ${{ matrix.release }}
+        run: |
+          if [ "$OL_RELEASE" = 8 ]; then
+            source /opt/rh/gcc-toolset-15/enable
+          fi
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          source bin/cfglocal.sh
+          ant -f prj/coherence/build.xml -Dextra=-Wno-error build
+          ant -f prj/build.xml -Dextra=-Wno-error public-header-check
+
+  macos:
+    runs-on: xcode-27
+    steps:
+      - *checkout
+      - &java
+        name: Set up JDK
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: oracle
+          java-version: '21'
+
+      - *ant
+      - name: Build the client and check the public headers
+        shell: bash
+        run: |
+          source bin/cfglocal.sh
+          ant -f prj/coherence/build.xml -Dextra=-Wno-error build
+          ant -f prj/build.xml -Dextra=-Wno-error public-header-check
+          xcrun vtool -show-build build/lib/osx/aarch64/debug/libcoherence-debug.dylib |
+            awk '$1 == "minos" { print; valid = ($2 == "15.0") } END { exit !valid }'
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [windows-2022, windows-2025-vs2026]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout
+      - *java
+      - *ant
+      - name: Build the client and check the public headers
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VS_INSTALL=%%i"
+          if not defined VS_INSTALL exit /b 1
+          call "%VS_INSTALL%\Common7\Tools\VsDevCmd.bat" -arch=x64 -host_arch=x64 || exit /b 1
+          call bin\cfgwindows.cmd || exit /b 1
+          call ant -f prj\coherence\build.xml build || exit /b 1
+          call ant -f prj\build.xml public-header-check || exit /b 1
