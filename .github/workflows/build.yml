@@ -18,7 +18,7 @@ on:
   pull_request:
     types:
       - opened
-      - committed
+      - synchronize
     branches:
     - '*'
 
@@ -45,8 +45,8 @@ jobs:
 
         # Install the Ant task JARs. Ant itself supplies the build's Ant classes.
         mkdir -p tools/internal/common/ant-contrib/lib
-        wget --tries=3 https://repo.maven.apache.org/maven2/ant-contrib/ant-contrib/1.0b3/ant-contrib-1.0b3.jar -O tools/internal/common/ant-contrib/lib/ant-contrib-1.0b3.jar
-        wget --tries=3 https://repo.maven.apache.org/maven2/ant-contrib/cpptasks/1.0b5/cpptasks-1.0b5.jar -O tools/internal/common/ant-contrib/lib/cpptasks-1.0b5.jar
+        wget --tries=3 --max-redirect=0 https://repo.maven.apache.org/maven2/ant-contrib/ant-contrib/1.0b3/ant-contrib-1.0b3.jar -O tools/internal/common/ant-contrib/lib/ant-contrib-1.0b3.jar
+        wget --tries=3 --max-redirect=0 https://repo.maven.apache.org/maven2/ant-contrib/cpptasks/1.0b5/cpptasks-1.0b5.jar -O tools/internal/common/ant-contrib/lib/cpptasks-1.0b5.jar
 
         # Download and install CxxTest 4.4
         wget --tries=3 https://codeload.github.com/CxxTest/cxxtest/tar.gz/191adddb3876ab389c0c856e1c03874bf70f8ee4 -O $TMP_DIR/cxxtest.tar.gz
