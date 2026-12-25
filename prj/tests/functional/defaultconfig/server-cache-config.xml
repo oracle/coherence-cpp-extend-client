@@ -91,6 +91,9 @@
         <cache-service-proxy>
           <lock-enabled>true</lock-enabled>
         </cache-service-proxy>
+        <invocation-service-proxy>
+          <enabled>true</enabled>
+        </invocation-service-proxy>
       </proxy-config>
       <autostart>true</autostart>
     </proxy-scheme>
@@ -119,6 +122,9 @@
         <cache-service-proxy>
           <lock-enabled>true</lock-enabled>
         </cache-service-proxy>
+        <invocation-service-proxy>
+          <enabled>true</enabled>
+        </invocation-service-proxy>
       </proxy-config>
       <autostart>true</autostart>
     </proxy-scheme>
@@ -157,12 +163,18 @@
         <tcp-acceptor/>
         <serializer>pof</serializer>
       </acceptor-config>
+      <proxy-config>
+        <invocation-service-proxy>
+          <enabled>true</enabled>
+        </invocation-service-proxy>
+      </proxy-config>
       <autostart>true</autostart>
     </proxy-scheme>
 
     <invocation-scheme>
       <scheme-name>example-invocation</scheme-name>
       <service-name>InvocationService</service-name>
+      <serializer>pof</serializer>
       <autostart>true</autostart>
     </invocation-scheme>
   </caching-schemes>

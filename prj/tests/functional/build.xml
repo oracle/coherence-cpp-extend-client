@@ -58,27 +58,6 @@
 
   <property name="project.include" value="${tests.dir}/include"/>
 
-  <!-- Location of the perl executable -->
-  <if>
-    <isset property="env.os.windows"/>
-    <then>
-      <if>
-        <isset property="env.arch.x64"/>
-        <then>
-          <property name="perl.vmlauncher" value="false"/>
-        </then>
-        <else>
-          <property name="perl.vmlauncher" value="true"/>
-        </else>
-      </if>
-      <property name="perl.exe" value="${tools.platform.dir}/perl/bin/perl"/>
-    </then>
-    <else>
-      <property name="perl.exe" value="perl"/>
-      <property name="perl.vmlauncher" value="true"/>
-    </else>
-  </if>
-
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
   <!-- Helper targets                                                      -->
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
@@ -137,9 +116,8 @@
           <param name="banner.message"
             value="Generating source for: ${test.name}"/>
         </antcall>
-        <apply executable="${perl.exe}" parallel="true" vmlauncher="${perl.vmlauncher}">
-          <arg value="-w"/>
-          <arg value="${tools.common.dir}/cxxtest/cxxtestgen.pl"/>
+        <apply executable="${cxxtest.python}" parallel="true" failonerror="true">
+          <arg value="${cxxtest.dir}/bin/cxxtestgen"/>
           <arg value="--runner=${project.runner}"/>
           <arg value="-o"/>
           <arg value="${build.src.dir}/${test.name}/${test.name}.cpp"/>
@@ -170,7 +148,7 @@
           <param name="build.artifact"  value="${test.name}"/>
           <param name="extra"           value="-Wextra"/>
           <param name="project.include"
-                 value="${include.dir}:${include.dir}/public:${product.include.dir}:${tools.common.dir}/cxxtest:${tests.dir}/common/include"/>
+                 value="${include.dir}:${include.dir}/public:${product.include.dir}:${cxxtest.dir}:${tests.dir}/common/include"/>
           <param name="project.source"
                  value="${tests.dir}/common/src/cpp/coherence/tests/**/*.cpp,${build.src.dir}/${test.name}/${test.name}.cpp"/>
         </antcall>
@@ -272,19 +250,26 @@
 
   <target name="build"
     description="Compile and link project source."
-    depends="generate, resolve">
+    depends="generate, build-java">
     <antcall target="tests.loop">
       <param name="target.name" value="_build"/>
     </antcall>
+  </target>
+
+  <target name="build-java" depends="resolve" description="Compile the functional test server helpers.">
     <mkdir dir="${build.classes.dir}"/>
-    <javac srcdir="${tests.dir}/common/src/java"
-           destdir="${build.classes.dir}">
+    <copy file="${prj.dir}/tests/functional/defaultconfig/server-security-config.xml"
+          tofile="${build.classes.dir}/META-INF/coherence/security-config.xml"/>
+    <javac destdir="${build.classes.dir}" includeantruntime="false">
+      <src path="${tests.dir}/common/src/java"/>
+      <src path="${tools.dir}/cluster-control/src"/>
       <classpath>
         <fileset dir="${lib.dir}">
           <include name="**/*.jar"/>
         </fileset>
       </classpath>
       <include name="coherence/tests/**/*.java"/>
+      <include name="com/tangosol/tests/net/cache/*.java"/>
     </javac>
   </target>
 
@@ -351,6 +336,8 @@
           includeemptydirs="true"
           failonerror="false">
       <include name="coherence/tests/**/*.class"/>
+      <include name="com/tangosol/tests/net/cache/*.class"/>
+      <include name="META-INF/coherence/security-config.xml"/>
     </delete>
     <delete file="${build.bin.dir}/ensure.log" failonerror="false"/>
     <delete file="${build.bin.dir}/server.log" failonerror="false"/>

@@ -30,7 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - name: Checkout
-      uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
     # Install and set up dependencies/tools which are required by build
     - name: Build Setup
@@ -38,30 +38,27 @@ jobs:
         TMP_DIR=`mktemp -d /tmp/ci_build_XXXXXX`
 
         # Download and install ant
-        wget --tries=3 https://archive.apache.org/dist/ant/binaries/apache-ant-1.7.0-bin.zip -O $TMP_DIR/ant.zip
+        wget --tries=3 https://archive.apache.org/dist/ant/binaries/apache-ant-1.10.18-bin.zip -O $TMP_DIR/ant.zip
         mkdir -p tools/internal/common
         unzip $TMP_DIR/ant.zip -d tools/internal/common/
-        mv tools/internal/common/apache-ant-1.7.0 tools/internal/common/ant
+        mv tools/internal/common/apache-ant-1.10.18 tools/internal/common/ant
 
-        # Download and install ant-contrib-1.0b3.jar
-        wget --tries=3 https://sourceforge.net/projects/ant-contrib/files/ant-contrib/1.0b3/ant-contrib-1.0b3-bin.zip/download -O $TMP_DIR/ant-contrib.zip
-        unzip $TMP_DIR/ant-contrib.zip -d tools/internal/common/
-        mv tools/internal/common/ant-contrib/ant-contrib-1.0b3.jar tools/internal/common/ant-contrib/lib/
+        # Install the Ant task JARs. Ant itself supplies the build's Ant classes.
+        mkdir -p tools/internal/common/ant-contrib/lib
+        wget --tries=3 https://repo.maven.apache.org/maven2/ant-contrib/ant-contrib/1.0b3/ant-contrib-1.0b3.jar -O tools/internal/common/ant-contrib/lib/ant-contrib-1.0b3.jar
+        wget --tries=3 https://repo.maven.apache.org/maven2/ant-contrib/cpptasks/1.0b5/cpptasks-1.0b5.jar -O tools/internal/common/ant-contrib/lib/cpptasks-1.0b5.jar
 
-        # Download and install cpptasks
-        wget --tries=3 https://sourceforge.net/projects/ant-contrib/files/ant-contrib/cpptasks-1.0-beta4/cpptasks-1.0b4.zip/download -O $TMP_DIR/cpptasks.zip
-        unzip $TMP_DIR/cpptasks.zip -d tools/internal/common/
-        mv tools/internal/common/cpptasks-1.0b4/cpptasks.jar tools/internal/common/ant-contrib/lib/cpptasks-1.0b4.jar
-
-        # Download and install cxxtest
-        wget --tries=3 https://sourceforge.net/projects/cxxtest/files/cxxtest/3.10.1/cxxtest-3.10.1.zip/download -O $TMP_DIR/cxxtest.zip
-        unzip $TMP_DIR/cxxtest.zip -d tools/internal/common
+        # Download and install CxxTest 4.4
+        wget --tries=3 https://codeload.github.com/CxxTest/cxxtest/tar.gz/191adddb3876ab389c0c856e1c03874bf70f8ee4 -O $TMP_DIR/cxxtest.tar.gz
+        mkdir -p tools/internal/common/cxxtest
+        tar -xzf $TMP_DIR/cxxtest.tar.gz --strip-components=1 -C tools/internal/common/cxxtest
 
     - name: Set up JDK
-      uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: 'oracle'
-        java-version: '17'
+        java-version: '21'
+        check-latest: true
 
     - name: Print build environment info
       run: |
@@ -87,14 +84,14 @@ jobs:
 
     # Capture logs and test reports for diagnosing failures
     - name: Capture test logs
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: failure()
       with:
         name: build-output
         path: build/**/*.log
 
     - name: Capture test reports
-      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       if: failure()
       with:
         name: test-reports
