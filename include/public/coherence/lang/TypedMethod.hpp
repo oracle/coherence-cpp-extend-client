@@ -34,10 +34,10 @@ namespace
     {
     // Keep reflective construction independent of the overloaded factory's
     // reference parameter, which triggers an MSVC code generation failure.
-    template<class C, class A>
-    typename C::Handle coh_invoke_constructor(A arg)
+    template<class C, class... Args>
+    typename C::Handle coh_invoke_constructor(Args... args)
         {
-        return C::create(arg);
+        return C::create(args...);
         }
 
     // ----- internal helpers -----------------------------------------------
@@ -655,6 +655,9 @@ COH_CLOSE_NAMESPACE2
  * @param M       the method name
  * @param A1..A8  the argument types
  */
+#define COH_CONSTRUCTOR(C, ...) \
+        coherence::lang::TypedMethod<C::Handle (*)(__VA_ARGS__), C::Handle, C, void, \
+            &coherence::lang::coh_invoke_constructor<C, __VA_ARGS__>, __VA_ARGS__>::create("create")
 #define COH_CONSTRUCTOR8(C, A1, A2, A3, A4, A5, A6, A7, A8) \
         COH_OVERLOADED_STATIC_METHOD8(C::Handle (*)(const A1&, const A2&, \
             const A3&, const A4&, const A5&, const A6&, const A7&, const A8&), \
@@ -676,15 +679,11 @@ COH_CLOSE_NAMESPACE2
             const A3&, const A4&), \
             C::Handle, C, create, A1, A2, A3, A4)
 #define COH_CONSTRUCTOR3(C, A1, A2, A3) \
-        COH_OVERLOADED_STATIC_METHOD3(C::Handle (*)(const A1&, const A2&, \
-            const A3&), \
-            C::Handle, C, create, A1, A2, A3)
+        COH_CONSTRUCTOR(C, A1, A2, A3)
 #define COH_CONSTRUCTOR2(C, A1, A2) \
-        COH_OVERLOADED_STATIC_METHOD2(C::Handle (*)(const A1&, const A2&), \
-            C::Handle, C, create, A1, A2)
+        COH_CONSTRUCTOR(C, A1, A2)
 #define COH_CONSTRUCTOR1(C, A1) \
-        coherence::lang::TypedMethod<C::Handle (*)(A1), C::Handle, C, void, \
-            &coherence::lang::coh_invoke_constructor<C, A1>, A1>::create("create")
+        COH_CONSTRUCTOR(C, A1)
 #define COH_CONSTRUCTOR0(C) \
         COH_OVERLOADED_STATIC_METHOD1(C::Handle (*)(), C::Handle, C, create)
 
