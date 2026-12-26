@@ -58,27 +58,6 @@
 
   <property name="project.include" value="${tests.dir}/include"/>
 
-  <!-- Location of the perl executable -->
-  <if>
-    <isset property="env.os.windows"/>
-    <then>
-      <if>
-        <isset property="env.arch.x64"/>
-        <then>
-          <property name="perl.vmlauncher" value="false"/>
-        </then>
-        <else>
-          <property name="perl.vmlauncher" value="true"/>
-        </else>
-      </if>
-      <property name="perl.exe" value="${tools.platform.dir}/perl/bin/perl"/>
-    </then>
-    <else>
-      <property name="perl.exe" value="perl"/>
-      <property name="perl.vmlauncher" value="true"/>
-    </else>
-  </if>
-
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
   <!-- Helper targets                                                      -->
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
@@ -137,9 +116,8 @@
           <param name="banner.message"
             value="Generating source for: ${test.name}"/>
         </antcall>
-        <apply executable="${perl.exe}" parallel="true" vmlauncher="${perl.vmlauncher}">
-          <arg value="-w"/>
-          <arg value="${tools.common.dir}/cxxtest/cxxtestgen.pl"/>
+        <apply executable="${cxxtest.python}" parallel="true" failonerror="true">
+          <arg value="${cxxtest.dir}/bin/cxxtestgen"/>
           <arg value="--runner=${project.runner}"/>
           <arg value="-o"/>
           <arg value="${build.src.dir}/${test.name}/${test.name}.cpp"/>
@@ -170,7 +148,7 @@
           <param name="build.artifact"  value="${test.name}"/>
           <param name="extra"           value="-Wextra"/>
           <param name="project.include"
-                 value="${include.dir}:${include.dir}/public:${product.include.dir}:${tools.common.dir}/cxxtest:${tests.dir}/common/include"/>
+                 value="${include.dir}:${include.dir}/public:${product.include.dir}:${cxxtest.dir}:${tests.dir}/common/include"/>
           <param name="project.source"
                  value="${tests.dir}/common/src/cpp/coherence/tests/**/*.cpp,${build.src.dir}/${test.name}/${test.name}.cpp"/>
         </antcall>

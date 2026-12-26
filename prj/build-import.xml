@@ -69,16 +69,21 @@
 
   <!-- Ivy -->
   <property  name="ivy.artifactory.name"            value="default"/>
-  <property  name="ivy.artifactory.server.public"   value="https://repo1.maven.org"/>
+  <property  name="ivy.artifactory.server.public"   value="https://repo.maven.apache.org"/>
   <property  name="ivy.artifactory.server.internal" value="${ivy.artifactory.server.public}"/>
   <property  name="ivy.path.public"                 value="maven2"/>
   <property  name="ivy.path.internal"               value="${ivy.path.public}"/>
   <property  name="ivy.cache"                       value="${build.dir}/ivycache"/>
   <property  name="ivy.jar.dir"                     value="${tools.common.dir}/ant-contrib/lib"/>
-  <property  name="ivy.version"                     value="2.5.0"/>
+  <property  name="ivy.version"                     value="2.6.0"/>
   <property  name="ivy.jar"                         value="${ivy.jar.dir}/ivy-${ivy.version}.jar"/>
   <property  name="ivy.file"                        value="ivy.xml"/>
   <available property="ivy-exists"                  file="${ivy.jar}"/>
+
+  <property name="cxxtest.dir" value="${tools.common.dir}/cxxtest"/>
+  <condition property="cxxtest.python" value="python" else="python3">
+    <os family="windows"/>
+  </condition>
 
   <!-- Default C++ compilation properties -->
   <condition property="cc.debug"        value="true">
@@ -285,7 +290,7 @@
     </classpath>
   </taskdef>
 
-  <path id="cpptasks.classpath" path="${tools.common.dir}/ant-contrib/lib/cpptasks-1.0b4.jar" />
+  <path id="cpptasks.classpath" path="${tools.common.dir}/ant-contrib/lib/cpptasks-1.0b5.jar" />
 
   <taskdef resource="cpptasks.tasks" classpathref="cpptasks.classpath"
       loaderref="cpptasks.path.loader" />
@@ -462,14 +467,11 @@
          </if>
       </else>
     </if>
-    <if>
-      <not>
-        <isset property="cc.linker"/>
-      </not>
-      <then>
-        <property name="cc.linker" value="${cc.compiler}"/>
-      </then>
-    </if>
+    <!-- The cpptasks gcc linker uses the host OS to select the macOS .dylib suffix. -->
+    <condition property="cc.linker" value="gcc">
+      <isset property="env.os.osx"/>
+    </condition>
+    <property name="cc.linker" value="${cc.compiler}"/>
 
     <!-- Configure object directory -->
     <if>
@@ -701,7 +703,8 @@
             <linkerarg if="cc.msvc.release" value="/OPT:ICF"/>
             <linkerarg if="cc.msvc.release" value="/OPT:NOREF"/>
             <libset if="cc.libs" dir="${cc.lib.dir}" libs="${cc.libs}"/>
-            <syslibset if="env.os.linux"   libs="pthread dl"/>
+            <syslibset if="env.os.linux"   libs="pthread dl m"/>
+            <syslibset if="env.os.osx"     libs="c++"/>
             <syslibset if="env.cc.sunpro"  libs="demangle"/>
             <syslibset if="env.os.solaris" libs="demangle socket posix4"/>
             <syslibset if="env.os.windows" libs="ws2_32 Advapi32"/>
