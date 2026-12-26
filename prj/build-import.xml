@@ -668,6 +668,12 @@
     <antcall target="banner">
       <param name="banner.message" value="Resolving dependencies"/>
     </antcall>
+    <retry retrycount="2" retrydelay="5000">
+      <antcall target="resolve-ivy"/>
+    </retry>
+  </target>
+
+  <target name="resolve-ivy">
     <ivy:settings file   ="${prj.dir}/ivy-settings.xml"/>
     <ivy:resolve  file   ="${prj.dir}/${ivy.file}"/>
     <ivy:retrieve pattern="${lib.dir}/[artifact].[ext]"/>

@@ -1,0 +1,25 @@
+<?xml version="1.0"?>
+<!--
+  Copyright (c) 2026, Oracle and/or its affiliates.
+
+  Licensed under the Universal Permissive License v 1.0 as shown at
+  https://oss.oracle.com/licenses/upl.
+-->
+<project name="extend-compatibility" default="build" basedir=".">
+  <property name="project.type" value="executable"/>
+  <import file="../../build-import.xml"/>
+
+  <target name="build" description="Build the native Extend compatibility client.">
+    <condition property="client.library" value="coherence-debug" else="coherence">
+      <equals arg1="${build.type}" arg2="debug"/>
+    </condition>
+    <antcall target="build-import.build">
+      <param name="project.name" value="extend-smoke"/>
+      <param name="build.artifact" value="extend-smoke"/>
+      <param name="project.libs" value="${client.library}"/>
+      <param name="project.lib.dir" value="${build.lib.dir}"/>
+      <param name="project.include" value="${include.dir}/public:${build.include.dir}/public"/>
+      <param name="project.source" value="${tests.dir}/compatibility/extend-smoke.cpp"/>
+    </antcall>
+  </target>
+</project>

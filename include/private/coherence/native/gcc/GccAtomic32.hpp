@@ -16,11 +16,7 @@ COH_OPEN_NAMESPACE2(coherence,native)
 
 int32_t NativeAtomic32::get() const
     {
-    // We need a fence here to ensure the value we load is up to date
-    // This guarantees that all store's prior to this load are
-    // completed.
-    __sync_synchronize();
-    return m_nAtomic;
+    return __atomic_load_n(&m_nAtomic, __ATOMIC_SEQ_CST);
     }
 
 void NativeAtomic32::set(int32_t nValue)

@@ -1,0 +1,31 @@
+# Copyright (c) 2026, Oracle and/or its affiliates.
+# Licensed under the Universal Permissive License v 1.0 as shown at
+# https://oss.oracle.com/licenses/upl.
+
+name: Resolve Coherence CE releases
+
+on:
+  workflow_call:
+    outputs:
+      matrix:
+        value: ${{ jobs.resolve.outputs.matrix }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve Coherence CE patches
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.versions.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select the latest patch on each supported line
+        id: versions
+        run: |
+          matrix=$(python3 tests/scripts/coherence-releases.py)
+          printf '%s\n' "$matrix"
+          printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
