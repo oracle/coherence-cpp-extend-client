@@ -36,6 +36,7 @@
   <property name="server.override.config" value="${main.dir}/prj/tests/functional/defaultconfig/tangosol-coherence-override-server.xml"/>
   <property name="client.config"         value="${main.dir}/prj/tests/functional/defaultconfig/extend-cache-config.xml"/>
   <property name="ClusterControl.config" value="${main.dir}/prj/tests/functional/defaultconfig/cluster-control-cache-config.xml"/>
+  <property name="functional.logs.dir"    value="${build.bin.dir}"/>
   <property name="server.log.name"       value="${main.dir}/prj/FuncTestServer.log"/>
   <property name="client.log.level"      value="6"/>
   <property name="server.log.level"      value="9"/>

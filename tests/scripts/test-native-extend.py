@@ -2,7 +2,7 @@
 # Licensed under the Universal Permissive License v 1.0 as shown at
 # https://oss.oracle.com/licenses/upl.
 
-"""Run the same native Extend client against each exact CE Maven release."""
+"""Run native Extend smoke checks or all functional tests against each CE release."""
 
 import argparse
 import json
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PORT = 20000
 
 
-def resolve_jars(java, version, directory):
+def run_ant(java, version, directory, *arguments, timeout=None):
     ant_home = ROOT / "tools/internal/common/ant"
     subprocess.run(
         [
@@ -31,11 +31,11 @@ def resolve_jars(java, version, directory):
             str(ROOT / "prj/tests/functional/build.xml"),
             f"-Dbuild.dir={directory}",
             f"-Dbuild.version_maven={version}",
-            "resolve",
+            *arguments,
         ],
         cwd=str(ROOT),
         check=True,
-        timeout=180,
+        timeout=timeout,
     )
 
 
@@ -51,10 +51,8 @@ def wait_for_proxy(server):
     raise RuntimeError(f"Extend proxy did not listen on 127.0.0.1:{PORT}")
 
 
-def test_release(java, client, library, version):
-    directory = ROOT / "build/native-extend" / version
-    directory.mkdir(parents=True, exist_ok=True)
-    resolve_jars(java, version, directory)
+def test_smoke(java, client, library, version, directory):
+    run_ant(java, version, directory, "resolve", timeout=180)
 
     server_log = directory / "server.log"
     with server_log.open("w", encoding="utf-8") as output:
@@ -101,18 +99,37 @@ def test_release(java, client, library, version):
                 server.wait()
 
 
+def test_functional(java, client, library, version, directory):
+    run_ant(
+        java,
+        version,
+        directory,
+        f"-Dbuild.bin.dir={client.parent}",
+        f"-Dbuild.lib.dir={library}",
+        f"-Dfunctional.logs.dir={directory}",
+        "build-java",
+        "test",
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("client", type=Path)
     parser.add_argument("library", type=Path)
+    parser.add_argument("--suite", choices=("smoke", "functional"), default="smoke")
     args = parser.parse_args()
     java = Path(os.environ["JAVA_HOME"]) / "bin" / ("java.exe" if os.name == "nt" else "java")
+    client = args.client.resolve()
+    library = args.library.resolve()
+    test = test_functional if args.suite == "functional" else test_smoke
     failed = []
     for release in json.loads(os.environ["COHERENCE_RELEASES"]):
         version = release["version"]
-        print(f"Testing native Extend against Coherence CE {version}", flush=True)
+        directory = ROOT / "build/native-extend" / version
+        directory.mkdir(parents=True, exist_ok=True)
+        print(f"Running native Extend {args.suite} tests against Coherence CE {version}", flush=True)
         try:
-            test_release(java, args.client.resolve(), args.library.resolve(), version)
+            test(java, client, library, version, directory)
         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
             print(f"Coherence CE {version}: {error}", file=sys.stderr, flush=True)
             failed.append(version)

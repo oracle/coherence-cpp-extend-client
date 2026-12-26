@@ -250,7 +250,9 @@
 
   <target name="build"
     description="Compile and link project source."
-    depends="generate, build-java">
+    depends="generate, build-java, build-native"/>
+
+  <target name="build-native" depends="generate" description="Build the CxxTest executables.">
     <antcall target="tests.loop">
       <param name="target.name" value="_build"/>
     </antcall>
@@ -274,7 +276,8 @@
   </target>
 
   <target name="test"
-    description="Build and run all unit tests.">
+    description="Run all functional tests.">
+    <mkdir dir="${functional.logs.dir}"/>
     <trycatch>
       <try>
         <antcall target="start">
@@ -296,7 +299,7 @@
           <isset property="artifactsDir"/>
           <then>
             <copy todir="${artifactsDir}">
-              <fileset dir="${build.bin.dir}" includes="*.log"/>
+              <fileset dir="${functional.logs.dir}" includes="*.log"/>
             </copy>
           </then>
         </if>
@@ -306,13 +309,13 @@
 
   <target name="start">
     <antcall target="startcluster">
-      <param name="log.name" value="${build.bin.dir}/server-${proxy.port}.log"/>
+      <param name="log.name" value="${functional.logs.dir}/server-${proxy.port}.log"/>
     </antcall>
   </target>
 
   <target name="ensure">
     <antcall target="ensurecluster">
-      <param name="log.name" value="${build.bin.dir}/ensure.log"/>
+      <param name="log.name" value="${functional.logs.dir}/ensure.log"/>
     </antcall>
   </target>
 
@@ -324,7 +327,7 @@
 
   <target name="stop">
     <antcall target="stopcluster">
-      <param name="log.name" value="${build.bin.dir}/stop.log"/>
+      <param name="log.name" value="${functional.logs.dir}/stop.log"/>
     </antcall>
   </target>
 
@@ -339,8 +342,8 @@
       <include name="com/tangosol/tests/net/cache/*.class"/>
       <include name="META-INF/coherence/security-config.xml"/>
     </delete>
-    <delete file="${build.bin.dir}/ensure.log" failonerror="false"/>
+    <delete file="${functional.logs.dir}/ensure.log" failonerror="false"/>
     <delete file="${build.bin.dir}/server.log" failonerror="false"/>
-    <delete file="${build.bin.dir}/stop.log"   failonerror="false"/>
+    <delete file="${functional.logs.dir}/stop.log"   failonerror="false"/>
   </target>
 </project>
