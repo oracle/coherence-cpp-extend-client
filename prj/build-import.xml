@@ -71,12 +71,16 @@
   <property  name="ivy.artifactory.name"            value="default"/>
   <property  name="ivy.artifactory.server.public"   value="https://repo.maven.apache.org"/>
   <property  name="ivy.artifactory.server.internal" value="${ivy.artifactory.server.public}"/>
+  <property  name="ivy.snapshots.url"                value="https://central.sonatype.com/repository/maven-snapshots"/>
   <property  name="ivy.path.public"                 value="maven2"/>
   <property  name="ivy.path.internal"               value="${ivy.path.public}"/>
   <property  name="ivy.cache"                       value="${build.dir}/ivycache"/>
   <property  name="ivy.jar.dir"                     value="${tools.common.dir}/ant-contrib/lib"/>
   <property  name="ivy.version"                     value="2.6.0"/>
   <property  name="ivy.jar"                         value="${ivy.jar.dir}/ivy-${ivy.version}.jar"/>
+  <condition property="ivy.file" value="ivy-snapshot.xml">
+    <matches string="${build.version_maven}" pattern="-SNAPSHOT$"/>
+  </condition>
   <property  name="ivy.file"                        value="ivy.xml"/>
   <available property="ivy-exists"                  file="${ivy.jar}"/>
 
@@ -760,6 +764,12 @@
     <antcall target="banner">
       <param name="banner.message" value="Resolving dependencies"/>
     </antcall>
+    <retry retrycount="2" retrydelay="5000">
+      <antcall target="resolve-ivy"/>
+    </retry>
+  </target>
+
+  <target name="resolve-ivy">
     <ivy:settings file   ="${prj.dir}/ivy-settings.xml"/>
     <ivy:resolve  file   ="${prj.dir}/${ivy.file}"/>
     <ivy:retrieve pattern="${lib.dir}/[artifact].[ext]"/>

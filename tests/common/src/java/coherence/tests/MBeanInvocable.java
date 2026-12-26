@@ -22,14 +22,11 @@ import com.tangosol.net.management.Registry;
 import com.tangosol.util.Base;
 
 import java.io.IOException;
+import java.lang.management.ManagementFactory;
 
-import java.util.Iterator;
-import java.util.Set;
-
+import javax.management.InstanceNotFoundException;
 import javax.management.MBeanServer;
-import javax.management.ObjectInstance;
 import javax.management.ObjectName;
-
 
 /**
 * Invocable implementation that queries the Member attribute of the
@@ -109,7 +106,7 @@ public class MBeanInvocable
     */
     protected String getConnectionMember(Registry registry)
         {
-        MBeanServerProxy proxy    = registry.getMBeanServerProxy();
+        MBeanServerProxy proxy    = registry.getMBeanServerProxy().local();
         String           sName    = registry.ensureGlobalName(Registry.CONNECTION_TYPE);
         String           sDomain  = registry.getDomainName();
         String           sPattern = (sName.indexOf(':') < 0
@@ -118,7 +115,7 @@ public class MBeanInvocable
 
         for (int i = 0; i < 40; ++i)
             {
-            String sValue = proxy.execute(server -> getConnectionMember(server, sPattern));
+            String sValue = getConnectionMember(proxy, sPattern);
             if (sValue != null)
                 {
                 return sValue;
@@ -134,38 +131,47 @@ public class MBeanInvocable
     /**
     * Return the Member attribute from the local ConnectionMBean.
     *
-    * @param server    the MBeanServer
+    * @param proxy     the local MBean server proxy
     * @param sPattern  the ConnectionMBean name pattern
     *
     * @return the Member attribute value, or null if no ConnectionMBean is found
     */
-    protected static String getConnectionMember(MBeanServer server, String sPattern)
+    protected static String getConnectionMember(MBeanServerProxy proxy, String sPattern)
         {
-        try
+        // Qualified names can also identify a Coherence model that is not
+        // registered with the platform MBean server on this member.
+        MBeanServer server = ManagementFactory.getPlatformMBeanServer();
+        for (String sBean : proxy.queryNames(sPattern, null))
             {
-            Set<ObjectInstance> setBeans = server.queryMBeans(new ObjectName(sPattern), null);
-            for (Iterator<ObjectInstance> iter = setBeans.iterator(); iter.hasNext();)
+            try
                 {
-                ObjectName objectName = iter.next().getObjectName();
-                try
+                int iDomain = sBean.indexOf(':');
+                Object oValue;
+                if (iDomain < 0)
                     {
-                    Object oValue = server.getAttribute(objectName, "Member");
-                    if (oValue != null)
+                    oValue = proxy.getAttribute(sBean, "Member");
+                    }
+                else
+                    {
+                    try
                         {
-                        Base.log("DBG: MBeanInvocable.run(); found Coherence Connection MBean " + objectName);
-                        return oValue.toString();
+                        oValue = server.getAttribute(new ObjectName(sBean), "Member");
+                        }
+                    catch (InstanceNotFoundException e)
+                        {
+                        oValue = proxy.getAttribute(sBean.substring(iDomain + 1), "Member");
                         }
                     }
-                catch (Exception e)
+                if (oValue != null)
                     {
-                    Base.log("DBG: MBeanInvocable.run(); ignored unavailable Coherence Connection MBean "
-                            + objectName + ": " + e);
+                    Base.log("DBG: MBeanInvocable.run(); found Coherence Connection MBean " + sBean);
+                    return oValue.toString();
                     }
                 }
-            }
-        catch (Exception e)
-            {
-            throw Base.ensureRuntimeException(e);
+            catch (Exception e)
+                {
+                Base.log("DBG: MBeanInvocable.run(); ignored unavailable Coherence Connection MBean " + sBean + ": " + e);
+                }
             }
 
         return null;

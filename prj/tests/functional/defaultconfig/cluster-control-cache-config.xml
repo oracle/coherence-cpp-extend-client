@@ -28,6 +28,7 @@
 
     <invocation-scheme>
       <service-name>InvocationService</service-name>
+      <serializer>pof</serializer>
     </invocation-scheme>
   </caching-schemes>
 </cache-config>
