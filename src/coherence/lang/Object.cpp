@@ -1333,17 +1333,10 @@ void Object::_capture() const
 
 NativeCondition& Object::_ensureMonitor() const
     {
-    // post-inflated optimization
-    if (LifeCycle::State(m_atomicLifeCycleState.peek()).value.nMonitor ==
-        LifeCycle::inflated)
-        {
-        return *m_pCondition;
-        }
-
-    // inflate or wait for inflation to finish
-    LifeCycle::State stateOld, stateAssumed, stateNew;
+    // Acquire the inflated state before reading the published condition pointer.
+    LifeCycle::State stateOld(m_atomicLifeCycleState.get());
+    LifeCycle::State stateAssumed, stateNew;
     bool             fInflator = false;
-    stateOld = m_atomicLifeCycleState.peek();
     while (true)
         {
         stateAssumed = stateNew = stateOld;
