@@ -7,20 +7,17 @@ name: Native SDK Builds
 
 on:
   pull_request:
-    paths:
-      - '.github/workflows/native-platforms.yml'
-      - 'bin/**'
-      - 'include/**'
-      - 'prj/**'
-      - 'src/**'
-      - 'tools/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  ce-versions:
+    uses: ./.github/workflows/coherence-releases.yml
+
   oracle-linux:
+    needs: ce-versions
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +34,7 @@ jobs:
           if [ "$OL_RELEASE" = 8 ]; then
             compiler=gcc-toolset-15-gcc-c++
           fi
-          dnf install -y "$compiler" /usr/bin/curl git gzip java-21-openjdk-devel tar
+          dnf install -y "$compiler" /usr/bin/curl git gzip java-21-openjdk-devel python3 tar
 
       - &checkout
         name: Checkout
@@ -82,6 +79,88 @@ jobs:
           source bin/cfglocal.sh
           ant -f prj/coherence/build.xml -Dextra=-Wno-error build
           ant -f prj/build.xml -Dextra=-Wno-error public-header-check
+          ant -f prj/tests/compatibility/build.xml -Dextra=-Wno-error build
+
+      - name: Package the Oracle Linux 8 client for RHEL userspace tests
+        if: matrix.release == '8'
+        shell: bash
+        env:
+          CLIENT_ARCH: ${{ matrix.runner == 'ubuntu-26.04-arm' && 'aarch64' || 'x64' }}
+        run: |
+          tar -cf extend-client.tar \
+            "build/bin/linux/$CLIENT_ARCH/debug/extend-smoke" \
+            "build/lib/linux/$CLIENT_ARCH/debug/libcoherence-debug.so"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: matrix.release == '8'
+        with:
+          name: oracle-linux-8-extend-${{ matrix.runner }}
+          path: extend-client.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      - name: Test native Extend against each Coherence CE release
+        shell: bash
+        env:
+          CLIENT_ARCH: ${{ matrix.runner == 'ubuntu-26.04-arm' && 'aarch64' || 'x64' }}
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+        run: |
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          python3 tests/scripts/test-native-extend.py \
+            "build/bin/linux/$CLIENT_ARCH/debug/extend-smoke" \
+            "build/lib/linux/$CLIENT_ARCH/debug"
+
+      - &native-logs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: native-extend-logs-${{ github.job }}-${{ strategy.job-index }}
+          path: build/native-extend/*/server.log
+
+  rhel-userspace:
+    name: RHEL ${{ matrix.release }} userspace (${{ matrix.architecture }})
+    needs: [ce-versions, oracle-linux]
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['8', '9', '10']
+        architecture: [x64, aarch64]
+        include:
+          - release: '8'
+            tag: '8.10'
+          - release: '9'
+            tag: latest
+          - release: '10'
+            tag: latest
+          - architecture: x64
+            runner: ubuntu-26.04
+          - architecture: aarch64
+            runner: ubuntu-26.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: registry.access.redhat.com/ubi${{ matrix.release }}/ubi:${{ matrix.tag }}
+    steps:
+      - name: Install runtime packages
+        run: dnf install -y /usr/bin/curl git gzip java-21-openjdk-devel python3 tar
+
+      - *checkout
+      - *ant
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: oracle-linux-8-extend-${{ matrix.runner }}
+
+      - name: Test the Oracle Linux 8 client in Red Hat UBI
+        shell: bash
+        env:
+          CLIENT_ARCH: ${{ matrix.architecture }}
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+        run: |
+          tar -xf extend-client.tar
+          export JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+          python3 tests/scripts/test-native-extend.py \
+            "build/bin/linux/$CLIENT_ARCH/debug/extend-smoke" \
+            "build/lib/linux/$CLIENT_ARCH/debug"
+
+      - *native-logs
 
   macos:
     runs-on: xcode-27
@@ -101,10 +180,54 @@ jobs:
           source bin/cfglocal.sh
           ant -f prj/coherence/build.xml -Dextra=-Wno-error build
           ant -f prj/build.xml -Dextra=-Wno-error public-header-check
+          ant -f prj/tests/compatibility/build.xml -Dextra=-Wno-error build
           xcrun vtool -show-build build/lib/osx/aarch64/debug/libcoherence-debug.dylib |
             awk '$1 == "minos" { print; valid = ($2 == "15.0") } END { exit !valid }'
 
+      - name: Package the macOS 15-targeted client for runtime tests
+        shell: bash
+        run: |
+          tar -cf extend-client.tar \
+            build/bin/osx/aarch64/debug/extend-smoke \
+            build/lib/osx/aarch64/debug/libcoherence-debug.dylib
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-extend-client
+          path: extend-client.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  macos-runtime:
+    name: macOS Extend (${{ matrix.runner }})
+    needs: [ce-versions, macos]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-26, xcode-27]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - *checkout
+      - *java
+      - *ant
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-extend-client
+
+      - name: Test the Xcode 27 client against each Coherence CE release
+        shell: bash
+        env:
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+        run: |
+          tar -xf extend-client.tar
+          sw_vers
+          python3 tests/scripts/test-native-extend.py \
+            build/bin/osx/aarch64/debug/extend-smoke build/lib/osx/aarch64/debug
+
+      - *native-logs
+
   windows:
+    needs: ce-versions
     strategy:
       fail-fast: false
       matrix:
@@ -123,3 +246,13 @@ jobs:
           call bin\cfgwindows.cmd || exit /b 1
           call ant -f prj\coherence\build.xml build || exit /b 1
           call ant -f prj\build.xml public-header-check || exit /b 1
+          call ant -f prj\tests\compatibility\build.xml build || exit /b 1
+
+      - name: Test native Extend against each Coherence CE release
+        shell: cmd
+        env:
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+        run: |
+          python tests\scripts\test-native-extend.py build\bin\windows\x64\debug\extend-smoke.exe build\lib\windows\x64\debug
+
+      - *native-logs

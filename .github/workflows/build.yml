@@ -101,18 +101,7 @@ jobs:
         path: build/**/*tests.xml
 
   ce-versions:
-    name: Resolve Coherence CE patches
-    runs-on: ubuntu-latest
-    outputs:
-      matrix: ${{ steps.versions.outputs.matrix }}
-    steps:
-    - *checkout
-    - name: Select the latest patch on each supported line
-      id: versions
-      run: |
-        matrix=$(python3 tests/scripts/coherence-releases.py)
-        printf '%s\n' "$matrix"
-        printf 'matrix=%s\n' "$matrix" >> "$GITHUB_OUTPUT"
+    uses: ./.github/workflows/coherence-releases.yml
 
   extend-compatibility:
     name: Extend with CE ${{ matrix.version }}

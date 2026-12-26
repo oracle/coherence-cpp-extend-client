@@ -102,6 +102,14 @@ build release binaries with MSVC v143 and build SDK consumers with both MSVC
 toolsets. On macOS, use Xcode 27 and the build's macOS 15.0 deployment target,
 then run the release binary on macOS 15, 26, and 27.
 
+Pull request CI runs a native Extend cache put, get, and remove against each
+resolved Coherence CE release on Oracle Linux 8, 9, and 10, Windows Server
+2022 and 2025, and macOS 15, 26, and 27. Linux covers x86-64 and AArch64,
+including Red Hat UBI 8, 9, and 10 userspace with the Oracle Linux 8 client
+binary. The Linux compatibility workflow also runs the full functional
+fixtures and checks the official Coherence CE container images. Native
+Windows 11 x64 and full RHEL hosts require separate runtime qualification.
+
 ## Prerequisites
 
 1. A platform and C++17 compiler from the [native platform matrix](#native-platform-support).
