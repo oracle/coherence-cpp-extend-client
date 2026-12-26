@@ -32,6 +32,14 @@ COH_OPEN_NAMESPACE2(coherence,lang)
 
 namespace
     {
+    // Keep reflective construction independent of the overloaded factory's
+    // reference parameter, which triggers an MSVC code generation failure.
+    template<class C, class A>
+    typename C::Handle coh_invoke_constructor(A arg)
+        {
+        return C::create(arg);
+        }
+
     // ----- internal helpers -----------------------------------------------
 
     // the following templates are used by TypedMethod to produce specialized
@@ -87,7 +95,7 @@ namespace
     class coh_invoker
         {
         public:
-            static Object::Holder invoke(Object::Holder oh, const P& p, ObjectArray::View va)
+            static Object::Holder invoke(Object::Holder oh, P p, ObjectArray::View va)
                 {
                 COH_ENSURE_PARAM_RELATION(va->length, ==, 3);
                 return R((*cast<H>(oh).*(p))(cast<A1>(va[0]), cast<A2>(va[1]),
@@ -303,10 +311,7 @@ class TypedMethod
                 {
                 coh_throw_illegal_argument("oh must be NULL or of correct type");
                 }
-            // Materialize the method pointer before passing it to the invoker.
-            // MSVC can fail to generate code when passing M directly by value.
-            const P method = M;
-            return coh_invoker<H, P, R, A1, A2, A3, A4, A5, A6, A7, A8>::invoke(oh, method, vaArgs);
+            return coh_invoker<H, P, R, A1, A2, A3, A4, A5, A6, A7, A8>::invoke(oh, M, vaArgs);
             }
     };
 
@@ -320,7 +325,7 @@ namespace
         class coh_invoker<HH, P, RR, AA1, AA2, AA3, AA4, AA5, AA6, AA7, AA8> \
             { \
             public: \
-                static Object::Holder invoke(Object::Holder oh, const P& p, ObjectArray::View va) \
+                static Object::Holder invoke(Object::Holder oh, P p, ObjectArray::View va) \
                     { \
                     if (!(N == 0 && va == NULL)) \
                         { \
@@ -678,8 +683,8 @@ COH_CLOSE_NAMESPACE2
         COH_OVERLOADED_STATIC_METHOD2(C::Handle (*)(const A1&, const A2&), \
             C::Handle, C, create, A1, A2)
 #define COH_CONSTRUCTOR1(C, A1) \
-        COH_OVERLOADED_STATIC_METHOD1(C::Handle (*)(const A1&), \
-            C::Handle, C, create, A1)
+        coherence::lang::TypedMethod<C::Handle (*)(A1), C::Handle, C, void, \
+            &coherence::lang::coh_invoke_constructor<C, A1>, A1>::create("create")
 #define COH_CONSTRUCTOR0(C) \
         COH_OVERLOADED_STATIC_METHOD1(C::Handle (*)(), C::Handle, C, create)
 
