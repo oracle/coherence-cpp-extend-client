@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!--
+  Copyright (c) 2026, Oracle and/or its affiliates.
+
+  Licensed under the Universal Permissive License v 1.0 as shown at
+  https://oss.oracle.com/licenses/upl.
+-->
+<security-config xmlns="http://xmlns.oracle.com/coherence/coherence-security-config" version="1.0">
+  <allowed-classes>
+    <class name="coherence.tests.AirDealComparator" executable="true"/>
+    <class name="coherence.tests.FilterFetcher" executable="true"/>
+    <class name="coherence.tests.IncrementorInvocable" executable="true"/>
+    <class name="coherence.tests.IntegerComparator" executable="true"/>
+    <class name="coherence.tests.KAFValidationInvocable" executable="true"/>
+    <class name="coherence.tests.MBeanInvocable" executable="true"/>
+    <class name="coherence.tests.POFObjectInvocable" executable="true"/>
+    <class name="coherence.tests.ProcessorPrintUUIDTimestamp" executable="true"/>
+    <class name="coherence.tests.ProxyControlInvocable" executable="true"/>
+    <class name="coherence.tests.SimplePersonMapTrigger" executable="true"/>
+    <class name="coherence.tests.SlowAggregator" executable="true"/>
+    <class name="coherence.tests.SlowProcessor" executable="true"/>
+    <class name="coherence.tests.StringLengthComparator" executable="true"/>
+    <class name="coherence.tests.TestFilter" executable="true"/>
+    <class name="coherence.tests.TestSubjectInvocable" executable="true"/>
+    <class name="coherence.tests.TestTransformer" executable="true"/>
+  </allowed-classes>
+</security-config>
