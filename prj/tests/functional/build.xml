@@ -250,19 +250,24 @@
 
   <target name="build"
     description="Compile and link project source."
-    depends="generate, resolve">
+    depends="generate, build-java">
     <antcall target="tests.loop">
       <param name="target.name" value="_build"/>
     </antcall>
+  </target>
+
+  <target name="build-java" depends="resolve" description="Compile the functional test server helpers.">
     <mkdir dir="${build.classes.dir}"/>
-    <javac srcdir="${tests.dir}/common/src/java"
-           destdir="${build.classes.dir}">
+    <copy file="${prj.dir}/tests/functional/defaultconfig/server-security-config.xml"
+          tofile="${build.classes.dir}/META-INF/coherence/security-config.xml"/>
+    <javac destdir="${build.classes.dir}" includeantruntime="false">
+      <src path="${tests.dir}/common/src/java"/>
+      <src path="${tools.dir}/cluster-control/src"/>
       <classpath>
-        <fileset dir="${lib.dir}">
-          <include name="**/*.jar"/>
-        </fileset>
+        <fileset dir="${lib.dir}" includes="**/*.jar"/>
       </classpath>
       <include name="coherence/tests/**/*.java"/>
+      <include name="com/tangosol/tests/net/cache/*.java"/>
     </javac>
   </target>
 
@@ -329,6 +334,8 @@
           includeemptydirs="true"
           failonerror="false">
       <include name="coherence/tests/**/*.class"/>
+      <include name="com/tangosol/tests/net/cache/*.class"/>
+      <include name="META-INF/coherence/security-config.xml"/>
     </delete>
     <delete file="${build.bin.dir}/ensure.log" failonerror="false"/>
     <delete file="${build.bin.dir}/server.log" failonerror="false"/>

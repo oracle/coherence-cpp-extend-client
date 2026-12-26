@@ -69,6 +69,10 @@
       <type-id>1600</type-id>
       <class-name>coherence.tests.ProxyControlInvocable</class-name>
     </user-type>
+    <user-type>
+      <type-id>1601</type-id>
+      <class-name>com.tangosol.tests.net.cache.ShutdownAll</class-name>
+    </user-type>
 
     <user-type>
       <type-id>9999</type-id>
