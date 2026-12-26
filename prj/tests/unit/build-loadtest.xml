@@ -34,7 +34,7 @@
 
   <property name="tests.dir"       value="${env.DEV_ROOT}/tests"/>
   <property name="project.include" value="${include.dir},${include.dir}/public,${cxxtest.dir}"/>
-  <property name="testheaders.dir" value="${tests.dir}/loadcxxtest"/>
+  <property name="testheaders.dir" value="${tests.dir}/load"/>
   <property name="testsrc.dir"     value="${build.src.dir}/loadtest/"/>
 
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
