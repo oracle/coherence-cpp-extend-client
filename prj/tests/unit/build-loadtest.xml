@@ -18,7 +18,6 @@
   <!-- Project properties                                                  -->
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
 
-  <property name="project.include" value="include,include/public,tools/internal/common/cxxtest"/>
   <property name="project.libs"    value="coherence"/>
   <property name="project.source"  value="build/src/loadtest/**/*.cpp"/>
   <property name="project.type"    value="executable"/>
@@ -34,7 +33,7 @@
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
 
   <property name="tests.dir"       value="${env.DEV_ROOT}/tests"/>
-  <property name="cxxtest.dir"     value="${env.DEV_ROOT}/tools/internal/common/cxxtest"/>
+  <property name="project.include" value="${include.dir},${include.dir}/public,${cxxtest.dir}"/>
   <property name="testheaders.dir" value="${tests.dir}/loadcxxtest"/>
   <property name="testsrc.dir"     value="${build.src.dir}/loadtest/"/>
 
@@ -48,24 +47,12 @@
       <param name="banner.message" value="Generating source for: ${project.name}"/>
     </antcall>
 
-    <!-- setup perl location -->
-    <if>
-      <isset property="env.os.windows"/>
-      <then>
-        <property name="perl" value="${tools.platform.dir}/perl/bin/perl"/>
-      </then>
-      <else>
-        <property name="perl" value="perl"/>
-      </else>
-    </if>
-
     <!-- generate source from test headers -->
     <!-- TODO: add a dependecy check on sources to only regenerate if the
          sources change -->
     <mkdir dir="${testsrc.dir}"/>
-    <apply executable="${perl}" parallel="true">
-      <arg value="-w"/>
-      <arg value="${cxxtest.dir}/cxxtestgen.pl"/>
+    <apply executable="${cxxtest.python}" parallel="true" failonerror="true">
+      <arg value="${cxxtest.dir}/bin/cxxtestgen"/>
       <arg value="--runner=StdioPrinter"/>
       <arg value="-o"/>
       <arg value="${testsrc.dir}/${project.name}.cpp"/>
