@@ -23,5 +23,6 @@
     <class name="coherence.tests.TestFilter" executable="true"/>
     <class name="coherence.tests.TestSubjectInvocable" executable="true"/>
     <class name="coherence.tests.TestTransformer" executable="true"/>
+    <class name="coherence.tests.TestUtf8Processor" executable="true"/>
   </allowed-classes>
 </security-config>
