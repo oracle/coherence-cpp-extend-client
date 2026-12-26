@@ -24,6 +24,7 @@ import com.tangosol.util.Base;
 import java.io.IOException;
 import java.lang.management.ManagementFactory;
 
+import javax.management.InstanceNotFoundException;
 import javax.management.MBeanServer;
 import javax.management.ObjectName;
 
@@ -137,16 +138,30 @@ public class MBeanInvocable
     */
     protected static String getConnectionMember(MBeanServerProxy proxy, String sPattern)
         {
-        // Some releases return JMX ObjectNames, while others return unqualified
-        // Coherence management names. Read each through its corresponding API.
+        // Qualified names can also identify a Coherence model that is not
+        // registered with the platform MBean server on this member.
         MBeanServer server = ManagementFactory.getPlatformMBeanServer();
         for (String sBean : proxy.queryNames(sPattern, null))
             {
             try
                 {
-                Object oValue = sBean.indexOf(':') >= 0
-                        ? server.getAttribute(new ObjectName(sBean), "Member")
-                        : proxy.getAttribute(sBean, "Member");
+                int iDomain = sBean.indexOf(':');
+                Object oValue;
+                if (iDomain < 0)
+                    {
+                    oValue = proxy.getAttribute(sBean, "Member");
+                    }
+                else
+                    {
+                    try
+                        {
+                        oValue = server.getAttribute(new ObjectName(sBean), "Member");
+                        }
+                    catch (InstanceNotFoundException e)
+                        {
+                        oValue = proxy.getAttribute(sBean.substring(iDomain + 1), "Member");
+                        }
+                    }
                 if (oValue != null)
                     {
                     Base.log("DBG: MBeanInvocable.run(); found Coherence Connection MBean " + sBean);
