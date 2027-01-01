@@ -26,7 +26,7 @@ class COH_EXPORT ReadyRequest
         extends<NamedCacheRequest> >
     {
     friend class factory<ReadyRequest>;
-    
+
     // ----- constructors ---------------------------------------------------
 
     protected:
