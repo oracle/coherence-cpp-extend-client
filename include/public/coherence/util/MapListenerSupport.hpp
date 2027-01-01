@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2022, Oracle and/or its affiliates.
+ * Copyright (c) 2000, 2027, Oracle and/or its affiliates.
  *
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * http://oss.oracle.com/licenses/upl.
@@ -725,6 +725,12 @@ class COH_EXPORT MapListenerSupport
              */
             WrapperPrimingListener(MapListener::Handle hListener);
 
+            /**
+             * Forward accepted priming events without applying the priming
+             * listener check again to the wrapped listener.
+             */
+            virtual void onMapEvent(MapEvent::View vEvent);
+
         private:
             /**
              * Blocked copy constructor.
@@ -791,6 +797,12 @@ class COH_EXPORT MapListenerSupport
         * A cached set of Listeners.
         */
         MemberView<Listeners> m_vListenersCached;
+
+        /**
+        * Key-set filters retained by wrappers, whose underlying subscriptions
+        * use keys rather than filter IDs in incoming events.
+        */
+        MemberHandle<Set> m_hsetKeySetFilters;
     };
 
 COH_CLOSE_NAMESPACE2

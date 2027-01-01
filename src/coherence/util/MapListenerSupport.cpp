@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2022, Oracle and/or its affiliates.
+ * Copyright (c) 2000, 2027, Oracle and/or its affiliates.
  *
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * http://oss.oracle.com/licenses/upl.
@@ -15,10 +15,13 @@
 #include "coherence/util/MapEvent.hpp"
 #include "coherence/util/MapEventTransformer.hpp"
 #include "coherence/util/NullImplementation.hpp"
+#include "coherence/util/filter/InKeySetFilter.hpp"
 
 #include <sstream>
 
 COH_OPEN_NAMESPACE2(coherence,util)
+
+using coherence::util::filter::InKeySetFilter;
 
 // ----- file local helpers -------------------------------------------------
 
@@ -46,7 +49,8 @@ MapListenerSupport::MapListenerSupport()
           m_hmapStandardListeners(self()),
           m_hmapStandardKeyListeners(self()),
           m_optimizationPlan(none),
-          m_vListenersCached(self())
+          m_vListenersCached(self()),
+          m_hsetKeySetFilters(self())
     {
     }
 
@@ -67,6 +71,14 @@ void MapListenerSupport::addListener(MapListener::Handle hListener,
                 hmapListeners = m_hmapListeners = HashMap::create();
                 }
             addSafeListener(hmapListeners, vFilter, hListener);
+            if (instanceof<InKeySetFilter::View>(vFilter))
+                {
+                if (m_hsetKeySetFilters == NULL)
+                    {
+                    m_hsetKeySetFilters = LiteSet::create();
+                    }
+                m_hsetKeySetFilters->add(vFilter);
+                }
 
             Map::Handle hmapStandard = m_hmapStandardListeners;
             if (NULL == hmapStandard)
@@ -138,6 +150,14 @@ void MapListenerSupport::removeListener(MapListener::View vListener,
             if (hmapListeners != NULL)
                 {
                 removeSafeListener(hmapListeners, vFilter, vListener);
+                if (m_hsetKeySetFilters != NULL && !hmapListeners->containsKey(vFilter))
+                    {
+                    m_hsetKeySetFilters->remove(vFilter);
+                    if (m_hsetKeySetFilters->isEmpty())
+                        {
+                        m_hsetKeySetFilters = NULL;
+                        }
+                    }
 
                 if (hmapListeners->isEmpty())
                     {
@@ -225,6 +245,7 @@ void MapListenerSupport::clear()
         m_hmapStandardKeyListeners = NULL;
         m_optimizationPlan         = no_listeners;
         m_vListenersCached         = NULL;
+        m_hsetKeySetFilters        = NULL;
         }
     }
 
@@ -479,6 +500,19 @@ Listeners::View MapListenerSupport::collectListeners(
                   Filter::View vFilter = cast<Filter::View>(vaFilters[i]);
                   hListeners->addAll(cast<Listeners::View>(vmapListeners->get(vFilter)));
                   }
+              // Key-set registrations have no filter ID in the underlying
+              // service. A different listener's filter metadata must not hide them.
+              if (m_hsetKeySetFilters != NULL && !isTransformedEvent(vEvent))
+                  {
+                  for (Iterator::Handle hIter = m_hsetKeySetFilters->iterator(); hIter->hasNext();)
+                      {
+                      Filter::View vFilter = cast<Filter::View>(hIter->next());
+                      if (evaluateEvent(vFilter, vEvent))
+                          {
+                          hListeners->addAll(cast<Listeners::View>(vmapListeners->get(vFilter)));
+                          }
+                      }
+                  }
               }
           }
       }
@@ -557,6 +591,12 @@ bool MapListenerSupport::isPrimingListener(MapListener::View listener)
 
 bool MapListenerSupport::evaluateEvent(Filter::View vFilter, MapEvent::View vEvent)
     {
+    if (instanceof<InKeySetFilter::View>(vFilter))
+        {
+        return !isTransformedEvent(vEvent) &&
+                cast<InKeySetFilter::View>(vFilter)->getKeys()->contains(vEvent->getKey());
+        }
+
     if (instanceof<CacheEvent::View>(vEvent) &&
            (cast<CacheEvent::View>(vEvent))->getTransformState() == CacheEvent::non_transformable &&
            instanceof<MapEventTransformer::View>(vFilter))
@@ -884,6 +924,25 @@ MapListenerSupport::WrapperPrimingListener::WrapperPrimingListener(
         MapListener::Handle hListener)
         : super(hListener)
     {
+    }
+
+void MapListenerSupport::WrapperPrimingListener::onMapEvent(MapEvent::View vEvent)
+    {
+    switch (vEvent->getId())
+        {
+        case MapEvent::entry_inserted:
+            m_hListener->entryInserted(vEvent);
+            break;
+        case MapEvent::entry_updated:
+            m_hListener->entryUpdated(vEvent);
+            break;
+        case MapEvent::entry_deleted:
+            m_hListener->entryDeleted(vEvent);
+            break;
+        default:
+            COH_THROW_STREAM (IllegalArgumentException,
+                    "Unknown map event id: " << vEvent->getId());
+        }
     }
 
 

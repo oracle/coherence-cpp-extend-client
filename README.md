@@ -92,6 +92,17 @@ including C++17 and the supported compiler versions. Keep Portable Object Format
 (POF) type IDs and field indexes compatible on both sides. When the client and
 proxy versions differ, use features supported by both.
 
+## Key-set listeners
+
+An `InKeySetFilter` listener registers for the specified keys. Registration and
+removal preserve the caller's key set and subscriptions needed by other
+listeners. Priming listeners receive initial values on each registration.
+
+The Extend proxy may omit old values from subsequent updates for a key shared
+by priming and ordinary listeners. Avoid mixing these registrations when old
+values are required; upgrading the C++ client alone does not resolve this
+server-side limitation.
+
 ## Server versions tested in CI
 
 The [compatibility tests](.github/workflows/native-platforms.yml) and
