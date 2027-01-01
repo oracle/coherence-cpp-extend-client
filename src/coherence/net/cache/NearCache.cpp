@@ -129,6 +129,18 @@ NamedCache::CacheServiceView NearCache::getCacheService() const
     return f_hService;
     }
 
+bool NearCache::isReady() const
+    {
+    try
+        {
+        return !m_fReleased && getBackCache()->isReady();
+        }
+    catch (IllegalStateException::View)
+        {
+        return false;
+        }
+    }
+
 bool NearCache::isActive() const
     {
     try

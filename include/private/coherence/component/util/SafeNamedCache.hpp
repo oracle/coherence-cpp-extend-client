@@ -188,6 +188,11 @@ class COH_EXPORT SafeNamedCache
         /**
         * {@inheritDoc}
         */
+        virtual bool isReady() const;
+
+        /**
+        * {@inheritDoc}
+        */
         virtual NamedCache::CacheServiceHandle getCacheService();
 
         /**

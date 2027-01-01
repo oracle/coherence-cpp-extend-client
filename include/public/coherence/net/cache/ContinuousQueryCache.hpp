@@ -566,6 +566,11 @@ class COH_EXPORT ContinuousQueryCache
         /**
         * {@inheritDoc}
         */
+        virtual bool isReady() const;
+
+        /**
+        * {@inheritDoc}
+        */
         virtual void release();
 
         /**

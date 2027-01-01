@@ -64,6 +64,7 @@
 #include "private/coherence/component/net/extend/protocol/cache/PutAllRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/PutRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/QueryRequest.hpp"
+#include "private/coherence/component/net/extend/protocol/cache/ReadyRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/RemoveAllRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/RemoveRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/SizeRequest.hpp"
@@ -100,6 +101,7 @@ using coherence::component::net::extend::protocol::cache::PartialResponse;
 using coherence::component::net::extend::protocol::cache::PutAllRequest;
 using coherence::component::net::extend::protocol::cache::PutRequest;
 using coherence::component::net::extend::protocol::cache::QueryRequest;
+using coherence::component::net::extend::protocol::cache::ReadyRequest;
 using coherence::component::net::extend::protocol::cache::RemoveAllRequest;
 using coherence::component::net::extend::protocol::cache::RemoveRequest;
 using coherence::component::net::extend::protocol::cache::SizeRequest;
@@ -727,6 +729,20 @@ bool RemoteNamedCache::BinaryCache::isActive() const
     Channel::View vChannel = getChannel();
 
     return NULL == vChannel ? false : vChannel->isOpen();
+    }
+
+bool RemoteNamedCache::BinaryCache::isReady() const
+    {
+    Channel::Handle hChannel = ensureChannel();
+    Protocol::MessageFactory::View vFactory = hChannel->getMessageFactory();
+    if (vFactory->getVersion() < 11)
+        {
+        COH_THROW (UnsupportedOperationException::create(
+                "Cache readiness requires NamedCache protocol version 11 or later"));
+        }
+    ReadyRequest::Handle hRequest = cast<ReadyRequest::Handle>(
+            vFactory->createMessage(ReadyRequest::type_id));
+    return cast<Boolean::View>(hChannel->request(hRequest))->getValue();
     }
 
 void RemoteNamedCache::BinaryCache::release()
@@ -2359,6 +2375,11 @@ CacheService::Handle RemoteNamedCache::getCacheService()
 CacheService::View RemoteNamedCache::getCacheService() const
     {
     return m_whCacheService;
+    }
+
+bool RemoteNamedCache::isReady() const
+    {
+    return getBinaryCache()->isReady();
     }
 
 bool RemoteNamedCache::isActive() const

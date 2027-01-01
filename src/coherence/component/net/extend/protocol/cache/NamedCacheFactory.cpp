@@ -28,6 +28,7 @@
 #include "private/coherence/component/net/extend/protocol/cache/PutAllRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/PutRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/QueryRequest.hpp"
+#include "private/coherence/component/net/extend/protocol/cache/ReadyRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/RemoveAllRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/RemoveRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/SizeRequest.hpp"
@@ -112,6 +113,9 @@ AbstractPofMessage::Handle NamedCacheFactory::instantiateMessage(
 
         case QueryRequest::type_id:
             return QueryRequest::create();
+
+        case ReadyRequest::type_id:
+            return ReadyRequest::create();
 
         case RemoveAllRequest::type_id:
             return RemoveAllRequest::create();

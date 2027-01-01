@@ -132,6 +132,22 @@ String::View WrapperNamedCache::getCacheName() const
     return getNamedCache()->getCacheName();
     }
 
+bool WrapperNamedCache::isReady() const
+    {
+    try
+        {
+        return f_hNamedCache->isReady();
+        }
+    catch (UnsupportedOperationException::View e)
+        {
+        COH_THROW (e);
+        }
+    catch (Exception::View)
+        {
+        return false;
+        }
+    }
+
 bool WrapperNamedCache::isActive() const
     {
     try
