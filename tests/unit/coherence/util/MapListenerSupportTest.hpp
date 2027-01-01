@@ -80,10 +80,20 @@ class MapListenerSupportTest : public CxxTest::TestSuite
                 }
             hSupport->addListener(hTarget, vKeys, false);
             hSupport->addListener(hOther, vOther, false);
-            MapListenerSupport::FilterEvent::View vEvent = MapListenerSupport::FilterEvent::create(
-                    TestObservableMap::create(), 1, String::create("key"),
-                    (Object::View) NULL, String::create("value"), false,
-                    fTransformed ? CacheEvent::transformed : CacheEvent::transformable, haFilters);
+            CacheEvent::TransformationState nState = fTransformed
+                    ? CacheEvent::transformed : CacheEvent::transformable;
+            MapEvent::View vEvent;
+            if (fMetadata)
+                {
+                vEvent = MapListenerSupport::FilterEvent::create(
+                        TestObservableMap::create(), 1, String::create("key"),
+                        (Object::View) NULL, String::create("value"), false, nState, haFilters);
+                }
+            else
+                {
+                vEvent = CacheEvent::create(TestObservableMap::create(), 1, String::create("key"),
+                        (Object::View) NULL, String::create("value"), false, nState);
+                }
             Listeners::View vListeners = hSupport->collectListeners(vEvent);
             TS_ASSERT(vListeners->contains(hOther));
             TS_ASSERT_EQUALS(vListeners->contains(hTarget), !fTransformed);
