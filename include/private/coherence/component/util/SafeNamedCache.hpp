@@ -188,17 +188,17 @@ class COH_EXPORT SafeNamedCache
         /**
         * {@inheritDoc}
         */
-        virtual bool isReady() const;
-
-        /**
-        * {@inheritDoc}
-        */
         virtual NamedCache::CacheServiceHandle getCacheService();
 
         /**
         * {@inheritDoc}
         */
         virtual NamedCache::CacheServiceView getCacheService() const;
+
+        /**
+        * {@inheritDoc}
+        */
+        virtual bool isReady() const;
 
 
     // ----- ConcurrentMap interface ----------------------------------------
