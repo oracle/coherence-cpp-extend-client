@@ -13,12 +13,14 @@
 #include "private/coherence/io/OutputStream.hpp"
 #include "coherence/io/ReadBuffer.hpp"
 #include "coherence/net/SocketAddress.hpp"
+#include "coherence/run/xml/XmlElement.hpp"
 #include "coherence/io/WriteBuffer.hpp"
 
 
 
 COH_OPEN_NAMESPACE2(coherence,native)
 class NativeSocket;
+class TlsSession;
 COH_CLOSE_NAMESPACE2
 
 COH_OPEN_NAMESPACE2(coherence,net)
@@ -86,6 +88,9 @@ class COH_EXPORT Socket
         * @throws IOException is the socket is already bound
         */
         virtual void bind(SocketAddress::View vAddrLocal);
+
+        /** Secure the connected socket before publishing it to the reader. */
+        void startTls(coherence::run::xml::XmlElement::View vSsl, int64_t cMillis);
 
         /**
         * Return true if the socket has been bound.
@@ -472,6 +477,7 @@ class COH_EXPORT Socket
         * The native Socket which backs this socket.
         */
         NativeSocket* m_pNative;
+        coherence::native::TlsSession* m_pTls;
 
         /**
         * The local address to which the Socket is bound.

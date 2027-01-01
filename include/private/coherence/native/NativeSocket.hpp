@@ -172,6 +172,12 @@ class COH_EXPORT NativeSocket
         */
         virtual bool connect(SocketAddress::View vAddrRemote, int64_t cMillisTimeout) = 0;
 
+        /** Switch to nonblocking transfers for the TLS record layer. */
+        virtual void setNonBlocking() = 0;
+
+        /** Wait outside the TLS lock for the requested direction. */
+        virtual void waitReady(bool fRead, int64_t cMillis) = 0;
+
         /**
         * Accept an incomming connection request.
         *

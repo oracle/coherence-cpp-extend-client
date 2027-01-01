@@ -389,6 +389,21 @@ class COH_EXPORT PosixSocket
     // ----- NativeSocket interface -----------------------------------------
 
     public:
+        virtual void setNonBlocking()
+            {
+            int nFlags = ::fcntl(m_nSocket, F_GETFL);
+            COH_ENSURE_SOCKET(nFlags == -1);
+            COH_ENSURE_SOCKET(::fcntl(m_nSocket, F_SETFL, nFlags | O_NONBLOCK));
+            m_fBlocking = false;
+            }
+
+        virtual void waitReady(bool fRead, int64_t cMillis)
+            {
+            select(fRead ? channel_in : channel_out, cMillis);
+            }
+
+
+    public:
         /**
         * {@inheritDoc}
         */

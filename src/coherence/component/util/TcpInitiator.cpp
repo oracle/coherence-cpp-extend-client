@@ -22,6 +22,7 @@
 #include "coherence/util/List.hpp"
 #include "coherence/util/Random.hpp"
 
+#include "private/coherence/component/net/extend/RemoteNameService.hpp"
 #include "private/coherence/component/net/extend/protocol/TcpInitiatorProtocol.hpp"
 
 #include "private/coherence/component/net/extend/util/TcpUtil.hpp"
@@ -69,7 +70,8 @@ TcpInitiator::TcpInitiator()
       m_lReceiveBufferSize(0),
       m_hRemoteAddressProvider(self()),
       m_lSendBufferSize(0),
-      m_fTcpDelayEnabled(false)
+      m_fTcpDelayEnabled(false),
+      f_vSsl(self())
     {
     }
 
@@ -244,6 +246,7 @@ PofConnection::Handle TcpInitiator::openConnection()
                 COH_LOG("Redirecting Socket to " << vsAddr, 5);
                 }
 
+            int64_t lStart = System::safeTimeMillis();
             hSocket->connect(vAddr, cMillis);
             COH_LOG("Connected Socket to " << vsAddr, 3);
             if (nSubport != -1)
@@ -252,11 +255,21 @@ PofConnection::Handle TcpInitiator::openConnection()
                 TcpUtil::writeSubport(hSocket->getOutputStream(), nSubport);
                 }
 
+            // The NameService uses a separate TCP connection. A proxy
+            // returned by discovery must use the same TLS policy as a
+            // direct proxy, including on every redirect and reconnect.
+            if (f_vSsl != NULL && !instanceof<coherence::component::net::extend::RemoteNameService::View>(getParentService()))
+                {
+                int64_t cRemaining = cMillis == 0 ? 0 :
+                        std::max<int64_t>(1, cMillis - (System::safeTimeMillis() - lStart));
+                hSocket->startTls(f_vSsl, cRemaining);
+                }
             hConnection->setSocket(hSocket);
             }
         catch (Exception::View e)
             {
             COH_LOG("Error connecting Socket to " << vsAddr << ": " << e, 3);
+            vCause = e;
             TcpUtil::close(hSocket);
 
             // if we aren't current redirecting, or we've tried the last
@@ -342,6 +355,21 @@ void TcpInitiator::configure(XmlElement::View vXml)
 
         // <tcp-initiator>
         vXmlCat = vXml->getSafeElement("tcp-initiator");
+
+        XmlElement::View vProvider = vXmlCat->getElement("socket-provider");
+        if (vProvider != NULL)
+            {
+            XmlElement::View vSsl = vProvider->getElement("ssl");
+            if (vSsl == NULL || vProvider->getElementList()->size() != 1)
+                {
+                COH_THROW(IllegalArgumentException::create("Expected socket-provider/ssl"));
+                }
+#ifndef COH_OPENSSL
+            COH_THROW(IllegalStateException::create("TLS requires a client built with OpenSSL"));
+#else
+            initialize(f_vSsl, vSsl);
+#endif
+            }
 
         // <local-address>
         vXmlSub = vXmlCat->getSafeElement("local-address");

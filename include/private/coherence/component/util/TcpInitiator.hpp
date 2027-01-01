@@ -711,6 +711,9 @@ class COH_EXPORT TcpInitiator
         * The subport to connect to.
         */
         int32_t m_nSubport;
+
+        /** Per-initiator proxy settings, retained across redirects. */
+        FinalView<XmlElement> f_vSsl;
     };
 
 COH_CLOSE_NAMESPACE3

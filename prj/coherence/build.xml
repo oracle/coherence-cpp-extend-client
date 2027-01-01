@@ -18,7 +18,20 @@
   <!-- Project properties                                                  -->
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
 
-  <property name="project.define" value="COH_BUILD"/>
+  <condition property="project.define" value="COH_BUILD,COH_OPENSSL" else="COH_BUILD">
+    <isset property="openssl.dir"/>
+  </condition>
+  <target name="configure-openssl" if="openssl.dir">
+    <available file="${openssl.dir}/include/openssl/ssl.h" property="openssl.headers"/>
+    <fail unless="openssl.headers" message="Expected OpenSSL 3.5+ headers under ${openssl.dir}/include"/>
+    <condition property="openssl.libs" value="libssl libcrypto" else="ssl crypto">
+      <os family="windows"/>
+    </condition>
+    <property name="openssl.lib.dir" location="${openssl.dir}/lib"/>
+    <property name="cc.libs" value="${openssl.libs}"/>
+    <property name="cc.lib.dir" location="${openssl.lib.dir}"/>
+    <property name="cc.include" value="${project.include}:${openssl.dir}/include"/>
+  </target>
   <property name="project.type"   value="shared"/>
 
   <!-- - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - -->
@@ -71,7 +84,7 @@
 
   <!-- Compile and link project source  -->
   <target name="build" description="Compile and link project source."
-          depends="generate-namespace-includes">
+          depends="generate-namespace-includes,configure-openssl">
     <!-- Call "super.build()" -->
     <antcall target="build-import.build"/>
   </target>

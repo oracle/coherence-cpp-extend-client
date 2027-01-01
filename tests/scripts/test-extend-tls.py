@@ -1,0 +1,187 @@
+# Copyright (c) 2026, Oracle and/or its affiliates.
+# Licensed under the Universal Permissive License v 1.0 as shown at
+# https://oss.oracle.com/licenses/upl.
+
+"""Test the TLS-enabled SDK with a Java Extend proxy and disposable identities."""
+
+import argparse
+from contextlib import contextmanager
+import os
+from pathlib import Path
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+
+
+FIXTURES = Path(__file__).resolve().parents[1] / "compatibility"
+HOST = "127.0.0.1"
+GROUP = "X25519MLKEM768"
+
+
+def port():
+    with socket.socket() as listener:
+        listener.bind((HOST, 0))
+        return listener.getsockname()[1]
+
+
+def credentials(openssl):
+    def run(*args):
+        subprocess.run([openssl, *args], check=True, stdout=subprocess.DEVNULL)
+
+    # The CI OpenSSL install has no global openssl.cnf.
+    Path("request.cnf").write_text("[req]\ndistinguished_name=dn\n[dn]\n")
+    request = ["req", "-config", "request.cnf", "-new", "-noenc", "-quiet"]
+    for ca in ("ca", "other"):
+        run(*request, "-newkey", "rsa:2048", "-x509", "-days", "1",
+            "-subj", f"/CN={ca}", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-keyout", f"{ca}.key", "-out", f"{ca}.pem")
+    for name, algorithm in [("server", "rsa:2048"), ("client", "rsa:2048"),
+                            *[(f"ml{n}", f"ML-DSA-{n}") for n in (44, 65, 87)]]:
+        run(*request, "-newkey", algorithm, "-subj", f"/CN={name}",
+            "-keyout", f"{name}.key", "-out", "request.csr")
+        usage = "serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1" if name == "server" else "clientAuth"
+        Path("extensions.cnf").write_text(f"basicConstraints=CA:FALSE\nextendedKeyUsage={usage}\n")
+        run("x509", "-req", "-in", "request.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
+            "-days", "1", "-extfile", "extensions.cnf", "-out", f"{name}.pem")
+
+
+def configure(endpoint, discovery=False, identity=None, host="localhost", ca="ca", hybrid=True,
+              key=None, timeout="8s"):
+    tree = ET.parse(FIXTURES / "extend-cache-config.xml")
+    scheme = tree.find(".//remote-cache-scheme")
+    ET.SubElement(scheme, "cluster-name").text = "cpp-tls"
+    ET.SubElement(scheme, "proxy-service-name").text = "TlsProxy"
+    scheme.find(".//connect-timeout").text = timeout
+    tcp = scheme.find(".//tcp-initiator")
+    address = tcp.find("remote-addresses")
+    if discovery:
+        address.tag = "name-service-addresses"
+    address.find(".//port").text = str(endpoint)
+    tls = ET.SubElement(ET.SubElement(tcp, "socket-provider"), "ssl")
+    ET.SubElement(tls, "server-name").text = host
+    ET.SubElement(tls, "require-hybrid").text = str(hybrid).lower()
+    ET.SubElement(ET.SubElement(tls, "trust-manager"), "cert").text = f"{ca}.pem"
+    if identity:
+        manager = ET.SubElement(tls, "identity-manager")
+        ET.SubElement(manager, "cert").text = f"{identity}.pem"
+        ET.SubElement(manager, "key").text = f"{key or identity}.key"
+    tree.write("client.xml")
+
+
+@contextmanager
+def running(command, log):
+    with open(log, "w", encoding="utf-8") as output:
+        server = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+        try:
+            yield server
+        except BaseException:
+            print(Path(log).read_text(errors="replace")[-4000:], file=sys.stderr)
+            raise
+        finally:
+            server.terminate()
+            try:
+                server.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+
+
+def test_java(client, classpath, mutual, legacy=False):
+    auth = "required" if mutual else "none"
+    proxy, cluster = port(), port()
+    command = ["java", "-cp", classpath, "-Dcoherence.cluster=cpp-tls",
+               "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
+               f"-Dcoherence.clusterport={cluster}", f"-Dtest.proxy.port={proxy}",
+               f"-Dtest.client.auth={auth}", "-Dcoherence.serializer=pof",
+               f"-Dcoherence.cacheconfig={(FIXTURES / 'tls-server.xml').as_uri()}",
+               "-Djavax.net.debug=ssl:handshake",
+               *(['-Djdk.tls.server.protocols=TLSv1.2'] if legacy else []),
+               "com.tangosol.net.DefaultCacheServer"]
+    with running(command, "java.log") as server:
+        for _ in range(90):
+            if server.poll() is not None:
+                raise RuntimeError("Java proxy terminated")
+            try:
+                with socket.create_connection((HOST, proxy), timeout=1):
+                    break
+            except OSError:
+                time.sleep(1)
+        else:
+            raise RuntimeError("Java proxy never started")
+
+        def attempt(label, expected=None, **options):
+            configure(**options)
+            result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT, text=True, timeout=30)
+            output = result.stdout
+            if expected:
+                if result.returncode != 1 or not re.search(expected, output, re.I):
+                    raise RuntimeError(f"{label} did not reject as expected\n{output}")
+                print(f"PASS rejected {label}", flush=True)
+                return
+            negotiated = "TLSv1.2" if legacy else f"TLSv1.3 group={GROUP}"
+            if (result.returncode or "cache put, get and remove passed" not in output
+                    or f"Extend TLS verified {negotiated}" not in output):
+                raise RuntimeError(f"{label} failed\n{output}")
+            print(f"PASS {label} {negotiated} put/get/remove", flush=True)
+
+        if legacy:
+            attempt("TLS 1.2 compatibility", endpoint=proxy, hybrid=False)
+            attempt("hybrid required against TLS 1.2", "TLS handshake failed", endpoint=proxy)
+            return
+        for discovery in (False, True):
+            endpoint = cluster if discovery else proxy
+            route = "NameService" if discovery else "direct"
+            label = f"{route} {'mTLS' if mutual else 'one-way TLS'}"
+            attempt(label, endpoint=endpoint, discovery=discovery,
+                    host="localhost" if discovery else HOST,
+                    identity="client" if mutual else None)
+            if mutual:
+                attempt(label + " without client identity", "certificate_required|bad_certificate|certificate required|TLS read failed",
+                        endpoint=endpoint, discovery=discovery)
+            else:
+                attempt(label + " wrong host", "hostname mismatch", endpoint=endpoint,
+                        discovery=discovery, host="wrong.example")
+        if not re.search(r'"server_share":\s*\{\s*"named group":\s*X25519MLKEM768\b',
+                         Path("java.log").read_text(errors="replace"), re.I):
+            raise RuntimeError("Missing hybrid key share in Java ServerHello")
+        attempt("untrusted CA", "TLS server verification failed", endpoint=proxy, ca="other")
+        attempt("mismatched client key", "TLS client private key failed",
+                endpoint=proxy, identity="client", key="server")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("client", type=Path)
+    parser.add_argument("library", type=Path)
+    parser.add_argument("openssl_dir", type=Path)
+    parser.add_argument("jars", type=Path)
+    args = parser.parse_args()
+    client = args.client.resolve()
+    prefix = args.openssl_dir.resolve()
+    jars = args.jars.resolve()
+    classpath = str(jars / "*" if jars.is_dir() else jars)
+    openssl = str(prefix / "bin" / ("openssl.exe" if os.name == "nt" else "openssl"))
+    var = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
+    os.environ[var] = os.pathsep.join([str(args.library.resolve()), str(prefix / "lib"),
+                                      str(prefix / "bin"), os.environ.get(var, "")])
+    subprocess.run([openssl, "version"], check=True)
+    subprocess.run(["java", "-version"], check=True)
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            credentials(openssl)
+            test_java(client, classpath, False)
+            test_java(client, classpath, True)
+            test_java(client, classpath, False, legacy=True)
+        finally:
+            os.chdir(cwd)
+
+
+if __name__ == "__main__":
+    main()

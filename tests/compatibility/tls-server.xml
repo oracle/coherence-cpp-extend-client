@@ -1,0 +1,45 @@
+<?xml version="1.0"?>
+<!--
+  Copyright (c) 2026, Oracle and/or its affiliates.
+  Licensed under the Universal Permissive License v 1.0 as shown at
+  https://oss.oracle.com/licenses/upl.
+-->
+<cache-config xmlns="http://xmlns.oracle.com/coherence/coherence-cache-config">
+  <caching-scheme-mapping>
+    <cache-mapping>
+      <cache-name>*</cache-name>
+      <scheme-name>storage</scheme-name>
+    </cache-mapping>
+  </caching-scheme-mapping>
+  <caching-schemes>
+    <distributed-scheme>
+      <scheme-name>storage</scheme-name>
+      <service-name>Storage</service-name>
+      <backing-map-scheme><local-scheme/></backing-map-scheme>
+      <autostart>true</autostart>
+    </distributed-scheme>
+    <proxy-scheme>
+      <service-name>TlsProxy</service-name>
+      <acceptor-config>
+        <tcp-acceptor>
+          <socket-provider>
+            <ssl>
+              <identity-manager>
+                <key>file:server.key</key>
+                <cert>file:server.pem</cert>
+              </identity-manager>
+              <trust-manager><cert>file:ca.pem</cert></trust-manager>
+              <client-auth system-property="test.client.auth">none</client-auth>
+            </ssl>
+          </socket-provider>
+          <local-address>
+            <address>127.0.0.1</address>
+            <port system-property="test.proxy.port">20000</port>
+          </local-address>
+        </tcp-acceptor>
+        <serializer>pof</serializer>
+      </acceptor-config>
+      <autostart>true</autostart>
+    </proxy-scheme>
+  </caching-schemes>
+</cache-config>
