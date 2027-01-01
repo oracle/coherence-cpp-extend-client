@@ -119,6 +119,8 @@ class RemoteNamedCacheTest : public CxxTest::TestSuite
         hFactory->setVersion(10);
         MockChannel::Handle hChannel = MockChannel::create();
         hChannel->setStrict(true);
+        hChannel->getSerializer();
+        hChannel->setObjectReturn(TestStringSerializer::create());
         hChannel->isOpen();
         hChannel->setBoolReturn(true);
         hChannel->getMessageFactory();
@@ -128,7 +130,6 @@ class RemoteNamedCacheTest : public CxxTest::TestSuite
         hCache->getBinaryCache()->setChannel(hChannel);
         TS_ASSERT_THROWS(hCache->isReady(), UnsupportedOperationException::View);
         hChannel->verify();
-        hCache->getBinaryCache()->setChannel(NULL);
         }
 
     void testReadinessRequestType()
