@@ -401,6 +401,10 @@ void RemoteService::lookupProxyServiceAddress()
             RemoteNameService::Handle hService      = RemoteNameService::create();
             String::View              vsName        = getRemoteServiceName();
 
+            // Discovery starts asynchronous service and reader threads too.
+            // Include them in the factory's shutdown join before runtime
+            // objects are destroyed when the application exits.
+            hService->setThreadGroup(getThreadGroup());
             hService->setOperationalContext(getOperationalContext());
             hService->setServiceName(COH_TO_STRING(getServiceName()
                     << ":RemoteNameService"));

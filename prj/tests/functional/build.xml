@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!--
-  Copyright (c) 2000, 2022, Oracle and/or its affiliates.
+  Copyright (c) 2000, 2027, Oracle and/or its affiliates.
 
   Licensed under the Universal Permissive License v 1.0 as shown at
   http://oss.oracle.com/licenses/upl.
@@ -105,6 +105,7 @@
     <uptodate property="generate.not.required"
       targetfile="${build.src.dir}/${test.name}/${test.name}.cpp">
       <srcfiles dir="${test.dir}" includes="**/*.hpp"/>
+      <srcfiles file="${tests.dir}/common/include/common/CacheFactoryFixture.hpp"/>
     </uptodate>
 
     <if>
@@ -119,6 +120,7 @@
         <apply executable="${cxxtest.python}" parallel="true" failonerror="true">
           <arg value="${cxxtest.dir}/bin/cxxtestgen"/>
           <arg value="--runner=${project.runner}"/>
+          <arg value="--include=common/CacheFactoryFixture.hpp"/>
           <arg value="-o"/>
           <arg value="${build.src.dir}/${test.name}/${test.name}.cpp"/>
           <fileset dir="${test.dir}">
