@@ -18,6 +18,8 @@
 1. [Introduction to Coherence](#intro)
 1. [How to Get Coherence Community Edition](#acquire)
 1. [Introduction to Coherence for C++](#intro-cpp)
+1. [Client and server compatibility](#client-and-server-compatibility)
+1. [Client maintenance policy](#client-maintenance-policy)
 1. [Building](#build)
 1. [CLI Hello Coherence Example](#cli-hello)
 1. [Programmatic Hello Coherence Example](#prog-hello)
@@ -77,6 +79,49 @@ remote cluster node (over TCP/IP) is completely transparent to the client applic
 
 See [Developing Remote Clients for Oracle Coherence](https://docs.oracle.com/en/middleware/standalone/coherence/14.1.1.0/develop-remote-clients/creating-c-extend-clients.html)
 for further details.
+
+# Client and server compatibility
+
+**Use the latest released C++ client** for each supported Coherence CE server
+line. The client and server version numbers can differ. For example, an
+application connecting to a 14.1.2 server can upgrade its C++ client without
+upgrading the cluster or building the client from the `v14.1.2.0` branch.
+
+Before upgrading, check the [native platform requirements](#native-platform-support),
+including C++17 and the supported compiler versions. Keep Portable Object Format
+(POF) type IDs and field indexes compatible on both sides. When the client and
+proxy versions differ, use features supported by both.
+
+## Server versions tested in CI
+
+The [compatibility tests](.github/workflows/native-platforms.yml) and
+[TLS tests](.github/workflows/extend-tls.yml) exercise the client under
+development against the same six server lines.
+
+| Coherence CE server line | Version tested |
+| --- | --- |
+| `14.1.1.0.x`, `14.1.2.0.x`, `15.1.1.0.x`, `26.1.0.0.x` | Latest published patch of each line |
+| `26.10` | Latest `26.10.x` patch, or `26.10` if no patch is available |
+| `27.01-SNAPSHOT` | Development build for early compatibility testing only |
+
+CI [selects the released versions](tests/scripts/coherence-releases.py) from
+Maven Central at run time. Each run covers one patch per released line.
+If you deploy an earlier patch, test your application against that exact version.
+
+## Client maintenance policy
+
+We develop new features on `main` and reserve the `v14.1.1.0` and `v14.1.2.0`
+client branches for exceptional fixes.
+
+| Change | Policy for older client branches |
+| --- | --- |
+| New features, including [TLS and mutual TLS](#tls-for-extend) | No backports |
+| Security fixes | Backport as required by existing support commitments |
+| Critical correctness fixes | Evaluate case by case, especially when platform or compiler constraints prevent an upgrade |
+| Routine dependency and toolchain updates | Keep on `main` unless required for a security fix |
+
+Follow the [security reporting instructions](SECURITY.md) to report a
+suspected vulnerability.
 
 # <a name="build"></a>Building
 
