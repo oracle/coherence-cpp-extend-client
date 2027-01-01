@@ -69,7 +69,10 @@ jobs:
           release=openssl-$OPENSSL_VERSION
           curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 \
             "https://github.com/openssl/openssl/releases/download/$release/$release.tar.gz" -o openssl.tar.gz
-          echo "$OPENSSL_SHA256  openssl.tar.gz" | shasum -a 256 -c -
+          python3 -c 'import hashlib, os, pathlib, sys
+          digest = hashlib.sha256(pathlib.Path("openssl.tar.gz").read_bytes()).hexdigest()
+          if digest != os.environ["OPENSSL_SHA256"]:
+              sys.exit("OpenSSL source checksum mismatch")'
           tar xzf openssl.tar.gz
       - name: Build OpenSSL on Unix
         if: runner.os != 'Windows' && steps.openssl.outputs.cache-hit != 'true'

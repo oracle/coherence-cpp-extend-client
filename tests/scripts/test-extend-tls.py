@@ -43,8 +43,9 @@ def credentials(openssl):
                             *[(f"ml{n}", f"ML-DSA-{n}") for n in (44, 65, 87)]]:
         run(*request, "-newkey", algorithm, "-subj", f"/CN={name}",
             "-keyout", f"{name}.key", "-out", "request.csr")
-        usage = "serverAuth\nsubjectAltName=DNS:localhost,IP:127.0.0.1" if name == "server" else "clientAuth"
-        Path("extensions.cnf").write_text(f"basicConstraints=CA:FALSE\nextendedKeyUsage={usage}\n")
+        usage = "serverAuth" if name == "server" else "clientAuth"
+        Path("extensions.cnf").write_text(f"basicConstraints=CA:FALSE\nextendedKeyUsage={usage}\n"
+                                          "subjectAltName=DNS:localhost,IP:127.0.0.1\n")
         run("x509", "-req", "-in", "request.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
             "-days", "1", "-extfile", "extensions.cnf", "-out", f"{name}.pem")
 
@@ -94,7 +95,7 @@ def test_java(client, classpath, mutual, legacy=False):
     auth = "required" if mutual else "none"
     proxy, cluster = port(), port()
     command = ["java", "-cp", classpath, "-Dcoherence.cluster=cpp-tls",
-               "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
+               "-Djava.net.preferIPv4Stack=true", "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
                f"-Dcoherence.clusterport={cluster}", f"-Dtest.proxy.port={proxy}",
                f"-Dtest.client.auth={auth}", "-Dcoherence.serializer=pof",
                f"-Dcoherence.cacheconfig={(FIXTURES / 'tls-server.xml').as_uri()}",

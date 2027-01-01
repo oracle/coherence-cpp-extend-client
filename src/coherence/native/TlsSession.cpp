@@ -126,6 +126,10 @@ namespace
                 SSL* ssl = m_ssl.get();
                 check(ssl != nullptr, "session creation");
                 const char* host = name->getCString();
+                if (*host == '.' || std::strchr(host, '*') != nullptr)
+                    {
+                    COH_THROW(IllegalArgumentException::create("Expected a concrete TLS server name"));
+                    }
                 SSL_set_hostflags(ssl, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS |
                         X509_CHECK_FLAG_NEVER_CHECK_SUBJECT);
                 if (X509_VERIFY_PARAM_set1_ip_asc(SSL_get0_param(ssl), host) != 1)
@@ -135,7 +139,10 @@ namespace
                             "server name");
                     }
 
-                m_method.reset(BIO_meth_new(BIO_TYPE_SOURCE_SINK | BIO_get_new_index(), "Extend TCP"));
+                // OpenSSL has a process-wide, finite set of BIO type IDs.
+                static const int type = BIO_get_new_index();
+                check(type >= 0, "BIO type allocation");
+                m_method.reset(BIO_meth_new(BIO_TYPE_SOURCE_SINK | type, "Extend TCP"));
                 check(m_method && BIO_meth_set_read(m_method.get(), receive) == 1
                         && BIO_meth_set_write(m_method.get(), send) == 1
                         && BIO_meth_set_ctrl(m_method.get(), control) == 1, "socket adapter");
