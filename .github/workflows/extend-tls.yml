@@ -7,9 +7,12 @@ name: Extend TLS
 on:
   pull_request:
   push:
+    branches: [main]
     paths:
       - '.github/workflows/extend-tls.yml'
-      - 'prj/coherence/build.xml'
+      - '.github/workflows/coherence-releases.yml'
+      - 'tests/scripts/coherence-releases.py'
+      - 'prj/**'
       - '**/*Socket*'
       - '**/TlsSession.*'
       - '**/TcpInitiator.*'
@@ -21,28 +24,27 @@ permissions:
   contents: read
 
 jobs:
-  tls:
-    name: Extend TLS and mTLS (${{ matrix.runner }})
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-24.04, macos-15, windows-2022]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 55
-    env:
-      OPENSSL_VERSION: '3.5.10'
-      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+  ce-versions:
+    uses: ./.github/workflows/coherence-releases.yml
+
+  servers:
+    name: Resolve TLS fixtures and build tools
+    needs: ce-versions
+    runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - &java25
+        name: Set up JDK 25
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: oracle
           java-version: '25'
           check-latest: true
 
-      - name: Install Ant and resolve the mainline CE server
+      - name: Install Ant and C++ build tasks
         shell: bash
         run: |
           base=tools/internal/common
@@ -55,13 +57,82 @@ jobs:
           for jar in ant-contrib/1.0b3/ant-contrib-1.0b3.jar cpptasks/1.0b5/cpptasks-1.0b5.jar; do
             curl -fsS --retry 3 "https://repo.maven.apache.org/maven2/ant-contrib/$jar" -o "$base/ant-contrib/lib/${jar##*/}"
           done
-          "$base/ant/bin/ant" -f prj/tests/functional/build.xml resolve
+          tar -cf ant.tar "$base/ant" "$base/ant-contrib"
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tls-ant
+          path: ant.tar
+          if-no-files-found: error
+          retention-days: 1
+
+      # Resolve once so all platforms test identical jars, including the snapshot.
+      - name: Resolve one server per supported CE line
+        env:
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+        run: |
+          for version in $(jq -r '.[].version' <<< "$COHERENCE_RELEASES"); do
+            echo "Resolving Coherence CE $version"
+            tools/internal/common/ant/bin/ant -f prj/tests/functional/build.xml \
+              -Dbuild.dir="$PWD/build/fixtures/$version" -Dbuild.version_maven="$version" resolve
+            mkdir -p "build/tls-servers/$version"
+            cp "build/fixtures/$version/jars/coherence.jar" "build/tls-servers/$version/"
+          done
+          sha256sum build/tls-servers/*/coherence.jar
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tls-servers
+          path: build/tls-servers
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    name: Build TLS client (${{ matrix.sdk || 'native' }}, ${{ matrix.runner }})
+    needs: servers
+    strategy:
+      fail-fast: false
+      matrix:
+        sdk: [ol8, ol9, ol10]
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+        include:
+          - sdk: ol8
+            image: oraclelinux:8
+          - sdk: ol9
+            image: oraclelinux:9
+          - sdk: ol10
+            image: oraclelinux:10
+          - runner: ubuntu-24.04
+          - runner: xcode-27
+          - runner: windows-2022
+          - runner: windows-2025-vs2026
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 55
+    env:
+      OPENSSL_VERSION: '3.5.10'
+      OPENSSL_SHA256: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+      SDK: ${{ matrix.sdk }}
+      MACOSX_DEPLOYMENT_TARGET: '15.0'
+    steps:
+      - name: Install Oracle Linux build packages
+        if: matrix.image
+        run: |
+          compiler=gcc-c++
+          if [ "$SDK" = ol8 ]; then compiler=gcc-toolset-15-gcc-c++; fi
+          dnf install -y "$compiler" /usr/bin/curl git gzip make perl-core python3 tar unzip
+      - *checkout
+      - *java25
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tls-ant
+      - name: Extract Ant
+        shell: bash
+        run: tar -xf ant.tar
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: openssl
         with:
           path: build/openssl
-          key: openssl-${{ matrix.runner }}-${{ runner.arch }}-${{ env.OPENSSL_SHA256 }}
+          key: openssl-${{ matrix.sdk || 'native' }}-${{ matrix.runner }}-${{ runner.arch }}-${{ env.OPENSSL_SHA256 }}
       - name: Verify the OpenSSL source archive
         if: steps.openssl.outputs.cache-hit != 'true'
         shell: bash
@@ -78,6 +149,7 @@ jobs:
         if: runner.os != 'Windows' && steps.openssl.outputs.cache-hit != 'true'
         shell: bash
         run: |
+          if [ "$SDK" = ol8 ]; then source /opt/rh/gcc-toolset-15/enable; fi
           cd "openssl-$OPENSSL_VERSION"
           ./Configure --prefix="$GITHUB_WORKSPACE/build/openssl" --libdir=lib no-tests shared
           make -s -j4
@@ -86,6 +158,7 @@ jobs:
         if: runner.os != 'Windows'
         shell: bash
         run: |
+          if [ "$SDK" = ol8 ]; then source /opt/rh/gcc-toolset-15/enable; fi
           source bin/cfglocal.sh
           export LD_LIBRARY_PATH="$PWD/build/openssl/lib"
           ant -f prj/coherence/build.xml -Dopenssl.dir="$PWD/build/openssl" -Dextra=-Wno-error build
@@ -106,13 +179,98 @@ jobs:
           call bin\cfgwindows.cmd || exit /b 1
           call ant -f prj\coherence\build.xml "-Dopenssl.dir=%GITHUB_WORKSPACE%\build\openssl" build || exit /b 1
           call ant -f prj\tests\compatibility\build.xml -Dtls.tests=true build || exit /b 1
-      - name: Verify authenticated C++ cache operations and hybrid key exchange
+
+      - name: Package TLS libraries and test executables
         shell: bash
+        run: tar -cf tls-client.tar build/bin build/lib build/openssl/bin build/openssl/lib
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tls-client-${{ matrix.sdk || 'native' }}-${{ matrix.runner }}
+          path: tls-client.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  test:
+    name: Extend TLS and mTLS (${{ matrix.platform }}, ${{ matrix.runner }})
+    needs: [ce-versions, servers, build]
+    if: ${{ !cancelled() && needs.servers.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ol8, ol9, ol10, ubi8, ubi9, ubi10]
+        runner: [ubuntu-26.04, ubuntu-26.04-arm]
+        include:
+          - platform: ol8
+            image: oraclelinux:8
+            sdk: ol8
+          - platform: ol9
+            image: oraclelinux:9
+            sdk: ol9
+          - platform: ol10
+            image: oraclelinux:10
+            sdk: ol10
+          # Qualify the OL8 binaries with stock Red Hat userspace libraries.
+          - platform: ubi8
+            image: registry.access.redhat.com/ubi8/ubi:8.10
+            sdk: ol8
+          - platform: ubi9
+            image: registry.access.redhat.com/ubi9/ubi:latest
+            sdk: ol8
+          - platform: ubi10
+            image: registry.access.redhat.com/ubi10/ubi:latest
+            sdk: ol8
+          - platform: Ubuntu
+            runner: ubuntu-24.04
+          - platform: macOS
+            runner: macos-15
+            build_runner: xcode-27
+          - platform: macOS
+            runner: macos-26
+            build_runner: xcode-27
+          - platform: macOS
+            runner: xcode-27
+          - platform: Windows
+            runner: windows-2022
+          - platform: Windows
+            runner: windows-2025-vs2026
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - name: Install Linux runtime packages
+        if: matrix.image
+        run: dnf install -y /usr/bin/curl git gzip python3 tar unzip
+      - *checkout
+      # CE 14.1.1 needs the JDK 21 hybrid TLS backport (21.0.14 or newer).
+      - name: Set up JDK 21 EA for CE 14.1.1
+        id: java21
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21-ea'
+          check-latest: true
+      - *java25
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tls-client-${{ matrix.sdk || 'native' }}-${{ matrix.build_runner || matrix.runner }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tls-servers
+          path: build/tls-servers
+      - name: Verify TLS and mTLS cache operations against all six CE releases
+        shell: bash
+        env:
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+          JDK21: ${{ steps.java21.outputs.path }}
         run: |
+          tar -xf tls-client.tar
           case "$RUNNER_OS" in
-            Linux)   platform=linux/x64; client=extend-smoke ;;
-            macOS)   platform=osx/aarch64; client=extend-smoke ;;
+            Linux)
+              platform=linux/x64
+              if [ "$RUNNER_ARCH" = ARM64 ]; then platform=linux/aarch64; fi
+              client=extend-smoke ;;
+            macOS)   sw_vers; platform=osx/aarch64; client=extend-smoke ;;
             Windows) platform=windows/x64; client=extend-smoke.exe ;;
           esac
           python3 tests/scripts/test-extend-tls.py "build/bin/$platform/debug/$client" \
-            "build/lib/$platform/debug" build/openssl build/jars
+            "build/lib/$platform/debug" build/openssl build/tls-servers --matrix

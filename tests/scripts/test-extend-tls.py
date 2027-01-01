@@ -6,6 +6,7 @@
 
 import argparse
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import re
@@ -70,6 +71,15 @@ def credentials(openssl):
         run("x509", "-req", "-in", "request.csr", "-CA", "ca.pem", "-CAkey", "ca.key",
             "-days", "1", "-extfile", "extensions.cnf", "-out", f"{name}.pem")
 
+    # CE 14.1.1 needs key stores. Use the same disposable stores on every line.
+    store_password = secrets.token_hex(24)
+    Path("store-password").write_text(store_password)
+    export = ["pkcs12", "-export", "-passout", "file:store-password"]
+    run(*export, "-in", "server.pem", "-inkey", "server.key", "-out", "server.p12")
+    run(*export, "-in", "ca.pem", "-jdktrust", "anyExtendedKeyUsage", "-out", "trust.p12")
+    template = (FIXTURES / "tls-server.xml").read_text()
+    Path("server.xml").write_text(template.replace("@store-password@", store_password))
+
 
 def configure(endpoint, discovery=False, identity=None, host="localhost", ca="ca", hybrid=True,
               key=None, timeout="8s", password="passphrase"):
@@ -117,7 +127,7 @@ def running(command, log):
 def probe(client, mode):
     binary = client.with_name("tls-probe" + client.suffix)
     result = subprocess.run([binary, mode, "client.xml"], stdout=subprocess.PIPE,
-                            stderr=subprocess.STDOUT, text=True, timeout=30)
+                            stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
     if result.returncode:
         raise RuntimeError(f"TLS {mode} failed\n{result.stdout}")
     return result.stdout
@@ -154,20 +164,20 @@ def test_timeout(client):
         listener.listen()
         configure(listener.getsockname()[1], timeout="1s")
         result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=10)
+                                stderr=subprocess.STDOUT, universal_newlines=True, timeout=10)
         if result.returncode != 1 or "TLS handshake timeout" not in result.stdout:
             raise RuntimeError(f"Missing handshake timeout\n{result.stdout}")
         print("PASS stalled handshake timed out", flush=True)
 
 
-def test_java(client, classpath, mutual, legacy=False):
+def test_java(client, java, classpath, mutual, legacy=False):
     auth = "required" if mutual else "none"
     proxy, cluster = port(), cluster_port()
-    command = ["java", "-cp", classpath, "-Dcoherence.cluster=cpp-tls",
+    command = [java, "-cp", classpath, "-Dcoherence.cluster=cpp-tls",
                "-Djava.net.preferIPv4Stack=true", "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
                f"-Dcoherence.clusterport={cluster}", f"-Dtest.proxy.port={proxy}",
                f"-Dtest.client.auth={auth}", "-Dcoherence.serializer=pof",
-               f"-Dcoherence.cacheconfig={(FIXTURES / 'tls-server.xml').as_uri()}",
+               f"-Dcoherence.cacheconfig={Path('server.xml').resolve().as_uri()}",
                "-Djavax.net.debug=ssl:handshake",
                *(['-Djdk.tls.server.protocols=TLSv1.2'] if legacy else []),
                "com.tangosol.net.DefaultCacheServer"]
@@ -187,7 +197,7 @@ def test_java(client, classpath, mutual, legacy=False):
             configure(**options)
             offset = Path("java.log").stat().st_size
             result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
-                                    stderr=subprocess.STDOUT, text=True, timeout=30)
+                                    stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
             output = result.stdout
             if expected:
                 if server_error:
@@ -232,14 +242,61 @@ def test_java(client, classpath, mutual, legacy=False):
             else:
                 attempt(label + " wrong host", "hostname mismatch", endpoint=endpoint,
                         discovery=discovery, host="wrong.example")
-        if not re.search(r'"server_share":\s*\{\s*"named group":\s*X25519MLKEM768\b',
-                         Path("java.log").read_text(errors="replace"), re.I):
-            raise RuntimeError("Missing hybrid key share in Java ServerHello")
+        share = r'"server_share":\s*\{\s*"named group":\s*' + GROUP + r'\b'
+        if not re.search(share, Path("java.log").read_text(errors="replace"), re.I):
+            raise RuntimeError(f"Missing {GROUP} key share in Java ServerHello")
         attempt("untrusted CA", "TLS server verification failed", endpoint=proxy, ca="other")
         attempt("incorrect client key password", "TLS client private key failed",
                 endpoint=proxy, identity="client", password="wrong-passphrase")
         attempt("mismatched client key", "TLS client private key failed",
                 endpoint=proxy, identity="client", key="server")
+
+
+def test_release(client, openssl, jars, java="java"):
+    classpath = str(jars / "*" if jars.is_dir() else jars)
+    subprocess.run([java, "-version"], check=True)
+    cwd = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            os.chdir(tmp)
+            credentials(openssl)
+            test_signatures(client, openssl)
+            test_timeout(client)
+            test_java(client, java, classpath, mutual=False)
+            test_java(client, java, classpath, mutual=True)
+            test_java(client, java, classpath, mutual=False, legacy=True)
+        finally:
+            os.chdir(cwd)
+
+
+def test_matrix(client, openssl, jars):
+    releases = json.loads(os.environ["COHERENCE_RELEASES"])
+    if len(releases) != 6 or len({r["version"] for r in releases}) != 6:
+        raise SystemExit("Expected six distinct Coherence CE versions")
+    failed = []
+    summary = ["| Coherence CE | TLS and mTLS |", "|---|---|"]
+    for release in releases:
+        version = release["version"]
+        # CE 14.1.1 uses Subject.getSubject, which stopped working in JDK 24.
+        java = "java.exe" if os.name == "nt" else "java"
+        if release["line"] == "14.1.1.0.x":
+            java = str(Path(os.environ["JDK21"]) / "bin" / java)
+        print(f"::group::Extend TLS with Coherence CE {version} ({GROUP})", flush=True)
+        try:
+            test_release(client, openssl, jars / version / "coherence.jar", java)
+            result = "PASS"
+        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+            print(f"Coherence CE {version}: {error}", file=sys.stderr, flush=True)
+            failed.append(version)
+            result = "FAIL"
+        print("::endgroup::", flush=True)
+        print(f"{result} Extend TLS with Coherence CE {version} ({GROUP})", flush=True)
+        summary.append(f"| {version} | {result} |")
+    if "GITHUB_STEP_SUMMARY" in os.environ:
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as output:
+            print(*summary, sep="\n", file=output)
+    if failed:
+        raise SystemExit(f"Extend TLS failed against Coherence CE: {', '.join(failed)}")
 
 
 def main():
@@ -248,29 +305,21 @@ def main():
     parser.add_argument("library", type=Path)
     parser.add_argument("openssl_dir", type=Path)
     parser.add_argument("jars", type=Path)
+    parser.add_argument("--matrix", action="store_true",
+                        help="Run the COHERENCE_RELEASES matrix using JDK21 and the default JDK")
     args = parser.parse_args()
     client = args.client.resolve()
     prefix = args.openssl_dir.resolve()
     jars = args.jars.resolve()
-    classpath = str(jars / "*" if jars.is_dir() else jars)
     openssl = str(prefix / "bin" / ("openssl.exe" if os.name == "nt" else "openssl"))
     var = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
     os.environ[var] = os.pathsep.join([str(args.library.resolve()), str(prefix / "lib"),
                                       str(prefix / "bin"), os.environ.get(var, "")])
     subprocess.run([openssl, "version"], check=True)
-    subprocess.run(["java", "-version"], check=True)
-    cwd = Path.cwd()
-    with tempfile.TemporaryDirectory() as tmp:
-        try:
-            os.chdir(tmp)
-            credentials(openssl)
-            test_signatures(client, openssl)
-            test_timeout(client)
-            test_java(client, classpath, False)
-            test_java(client, classpath, True)
-            test_java(client, classpath, False, legacy=True)
-        finally:
-            os.chdir(cwd)
+    if args.matrix:
+        test_matrix(client, openssl, jars)
+    else:
+        test_release(client, openssl, jars)
 
 
 if __name__ == "__main__":

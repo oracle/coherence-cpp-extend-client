@@ -205,10 +205,16 @@ and TLS 1.2 or newer. A TLS configuration never falls back to plaintext.
 Omitting `socket-provider` retains plaintext TCP. Builds without
 `openssl.dir` reject TLS configuration.
 
-The [TLS workflow](.github/workflows/extend-tls.yml) runs against the mainline
-CE server on JDK 25. It checks hybrid negotiation, cache operations and
-reconnection on Linux, macOS and Windows. A separate OpenSSL peer requires
-ML-DSA-44, ML-DSA-65 and ML-DSA-87 client signatures. Java mTLS uses RSA
+The [TLS workflow](.github/workflows/extend-tls.yml) runs the same six CE
+versions on every hosted native platform above and on Ubuntu 24.04 x64.
+Each combination tests one-way TLS and mTLS, direct and NameService-discovered
+proxies, cache put/get/remove, reconnects, TLS 1.2 compatibility and rejection
+of invalid credentials and peers. All platforms use the same resolved JARs.
+
+All six lines require X25519MLKEM768 for the TLS 1.3 tests. CE 14.1.1 calls
+`Subject.getSubject`, so it uses Temurin 21 EA with the 21.0.14 hybrid TLS
+backport. The other five lines use Oracle JDK 25. A separate OpenSSL peer
+requires ML-DSA-44, ML-DSA-65 and ML-DSA-87 client signatures. Java mTLS uses RSA
 certificates. Check the deployed peer's signature support separately from
 its key exchange support.
 
