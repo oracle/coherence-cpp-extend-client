@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2022, Oracle and/or its affiliates.
+ * Copyright (c) 2000, 2027, Oracle and/or its affiliates.
  *
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * http://oss.oracle.com/licenses/upl.
@@ -850,36 +850,58 @@ void RemoteNamedCache::BinaryCache::addFilterListener(
         addRemoteMapListener(vFilter, 0, fLite, (cast<MapTriggerListener::Handle>(hListener))->getTrigger(),
                              false/*fPriming*/);
         }
-    else if (hSupport->isPrimingListener(hListener)
-             && instanceof<InKeySetFilter::View>(vFilter))
+    else if (instanceof<InKeySetFilter::View>(vFilter))
         {
-        Set::View setKeys = (cast<InKeySetFilter::View>(vFilter))->getKeys();
+        bool fPriming = hSupport->isPrimingListener(hListener);
+        Set::View setKeys = cast<InKeySetFilter::View>(vFilter)->getKeys();
+        HashSet::Handle hRemoteKeys = HashSet::create();
+        HashSet::Handle hNewKeys = HashSet::create();
         ConverterBinaryToUndecoratedBinary::View conv = getConverterBinaryToUndecoratedBinary();
         
         COH_SYNCHRONIZED (hSupport)
             {
             for (Iterator::Handle iter = setKeys->iterator(); iter->hasNext();)
                 {
-                Binary::View vBinKey = cast<Binary::View>(conv->convert(iter->next()));
+                Object::View vKey = iter->next();
+                Binary::View vBinKey = cast<Binary::View>(conv->convert(vKey));
+                bool fNew = hSupport->isEmpty(cast<Object::View>(vBinKey)) ||
+                        (!fLite && !hSupport->containsStandardListeners(cast<Object::View>(vBinKey)));
                 hSupport->addListener(hListener, cast<Object::View>(vBinKey), fLite);
+                if (fNew || fPriming)
+                    {
+                    hRemoteKeys->add(vKey);
+                    }
+                if (fNew)
+                    {
+                    hNewKeys->add(vBinKey);
+                    }
                 }
+            }
+        if (hRemoteKeys->isEmpty())
+            {
+            return;
             }
         try
             {
-            addRemoteMapListener(vFilter, 1 /*dummy*/, fLite, NULL, true/*fPriming*/);
+            addRemoteMapListener(InKeySetFilter::create((Filter::View) NULL, hRemoteKeys),
+                    1 /*dummy*/, fLite, NULL, fPriming);
             }
         catch (RuntimeException::View e)
             {
             COH_SYNCHRONIZED (hSupport)
                 {
-                for (Iterator::Handle iter = setKeys->iterator(); iter->hasNext();)
+                for (Iterator::Handle iter = hNewKeys->iterator(); iter->hasNext();)
                     {
-                    Binary::View vBinKey = cast<Binary::View>(conv->convert(iter->next()));
-                    hSupport->removeListener(hListener, cast<Object::View>(vBinKey));
+                    hSupport->removeListener(hListener, cast<Object::View>(iter->next()));
                     }
                 }
             COH_THROW (e);
             }
+        }
+    else if (hSupport->isPrimingListener(hListener))
+        {
+        COH_THROW (UnsupportedOperationException::create(
+                "Priming listeners are only supported with InKeySetFilter"));
         }
     else
         {
@@ -932,22 +954,30 @@ void RemoteNamedCache::BinaryCache::removeFilterListener(
         removeRemoteMapListener(vFilter, 0, fSync, (cast<MapTriggerListener::Handle>(hListener))->getTrigger(),
                                 false/*fPriming*/);
         }
-    else if (hSupport->isPrimingListener(hListener)
-             && instanceof<InKeySetFilter::View>(vFilter))
+    else if (instanceof<InKeySetFilter::View>(vFilter))
         {
         Set::View setKeys = (cast<InKeySetFilter::View>(vFilter))->getKeys();
+        HashSet::Handle hRemoteKeys = HashSet::create();
         ConverterBinaryToUndecoratedBinary::View conv = getConverterBinaryToUndecoratedBinary();
         
         COH_SYNCHRONIZED (hSupport)
             {
             for (Iterator::Handle iter = setKeys->iterator(); iter->hasNext();)
                 {
-                Binary::View vBinKey = cast<Binary::View>(conv->convert(iter->next()));
+                Object::View vKey = iter->next();
+                Binary::View vBinKey = cast<Binary::View>(conv->convert(vKey));
                 hSupport->removeListener(hListener, cast<Object::View>(vBinKey));
+                if (hSupport->isEmpty(cast<Object::View>(vBinKey)))
+                    {
+                    hRemoteKeys->add(vKey);
+                    }
                 }
             }
-            
-        removeRemoteMapListener(vFilter, 1 /*dummy*/, fSync, NULL, true/*fPriming*/);
+        if (!hRemoteKeys->isEmpty())
+            {
+            removeRemoteMapListener(InKeySetFilter::create((Filter::View) NULL, hRemoteKeys),
+                    1 /*dummy*/, fSync, NULL, hSupport->isPrimingListener(hListener));
+            }
         }
     else
         {
@@ -2676,6 +2706,8 @@ void RemoteNamedCache::addFilterListener(MapListener::Handle hListener,
         {
         if (instanceof<InKeySetFilter::View>(vFilter))
             {
+            vFilter = InKeySetFilter::create((Filter::View) NULL,
+                    cast<InKeySetFilter::View>(vFilter)->getKeys());
             (cast<InKeySetFilter::View>(vFilter))->ensureConverted(getConverterKeyToBinary());
             }
 
@@ -2695,6 +2727,8 @@ void RemoteNamedCache::removeFilterListener(MapListener::Handle hListener,
         {
         if (instanceof<InKeySetFilter::View>(vFilter))
             {
+            vFilter = InKeySetFilter::create((Filter::View) NULL,
+                    cast<InKeySetFilter::View>(vFilter)->getKeys());
             (cast<InKeySetFilter::View>(vFilter))->ensureConverted(getConverterKeyToBinary());
             }
 

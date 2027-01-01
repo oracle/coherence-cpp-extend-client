@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2020, Oracle and/or its affiliates.
+ * Copyright (c) 2000, 2027, Oracle and/or its affiliates.
  *
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * http://oss.oracle.com/licenses/upl.
@@ -12,6 +12,8 @@
 #include "coherence/util/MapEvent.hpp"
 #include "coherence/util/MapListener.hpp"
 #include "coherence/util/Set.hpp"
+#include "coherence/util/HashSet.hpp"
+#include "coherence/util/filter/InKeySetFilter.hpp"
 
 using namespace std;
 using namespace coherence::util;
@@ -43,6 +45,60 @@ COH_CLOSE_NAMESPACE_ANON
 class MapListenerSupportTest : public CxxTest::TestSuite
     {
     public:
+
+        void testKeySetListenerWithoutFilterMetadata()
+            {
+            assertKeySetDispatch(false, false);
+            }
+
+        void testKeySetListenerWithOtherFilterMetadata()
+            {
+            assertKeySetDispatch(true, false);
+            }
+
+        void testKeySetListenerExcludesTransformedEvents()
+            {
+            assertKeySetDispatch(false, true);
+            assertKeySetDispatch(true, true);
+            }
+
+        void assertKeySetDispatch(bool fMetadata, bool fTransformed)
+            {
+            MapListenerSupport::Handle hSupport = MapListenerSupport::create();
+            MapListener::Handle hTarget = MockMapListener::create();
+            MapListener::Handle hOther = MockMapListener::create();
+            HashSet::Handle hKeys = HashSet::create();
+            hKeys->add(String::create("key"));
+            Filter::View vKeys = coherence::util::filter::InKeySetFilter::create(
+                    (Filter::View) NULL, hKeys);
+            Filter::View vOther = TestFilter::create();
+            ObjectArray::Handle haFilters = NULL;
+            if (fMetadata)
+                {
+                haFilters = ObjectArray::create(1);
+                haFilters[0] = vOther;
+                }
+            hSupport->addListener(hTarget, vKeys, false);
+            hSupport->addListener(hOther, vOther, false);
+            MapListenerSupport::FilterEvent::View vEvent = MapListenerSupport::FilterEvent::create(
+                    TestObservableMap::create(), 1, String::create("key"),
+                    (Object::View) NULL, String::create("value"), false,
+                    fTransformed ? CacheEvent::transformed : CacheEvent::transformable, haFilters);
+            Listeners::View vListeners = hSupport->collectListeners(vEvent);
+            TS_ASSERT(vListeners->contains(hOther));
+            TS_ASSERT_EQUALS(vListeners->contains(hTarget), !fTransformed);
+            TS_ASSERT_EQUALS(vListeners->listeners()->length, fTransformed ? 1u : 2u);
+
+            MapEvent::View vOutside = MapEvent::create(TestObservableMap::create(), 1,
+                    String::create("outside"), (Object::View) NULL, String::create("value"));
+            TS_ASSERT(!hSupport->collectListeners(vOutside)->contains(hTarget));
+            hSupport->removeListener(hTarget, vKeys);
+            TS_ASSERT(!hSupport->collectListeners(vEvent)->contains(hTarget));
+            hSupport->addListener(hTarget, vKeys, false);
+            hSupport->clear();
+            hSupport->addListener(hOther, vOther, false);
+            TS_ASSERT(!hSupport->collectListeners(vEvent)->contains(hTarget));
+            }
 
         void testAddListener_Filter()
             {
