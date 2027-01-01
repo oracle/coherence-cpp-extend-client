@@ -29,6 +29,21 @@ def port():
         return listener.getsockname()[1]
 
 
+def cluster_port():
+    # Coherence needs both UDP for WKA and TCP for NameService. A free
+    # ephemeral TCP port alone does not establish that UDP can bind.
+    for _ in range(32):
+        candidate = 20000 + secrets.randbelow(10000)
+        with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
+            try:
+                tcp.bind((HOST, candidate))
+                udp.bind((HOST, candidate))
+                return candidate
+            except OSError:
+                continue
+    raise RuntimeError("No free TCP and UDP cluster port on loopback")
+
+
 def credentials(openssl):
     def run(*args):
         subprocess.run([openssl, *args], check=True, stdout=subprocess.DEVNULL)
@@ -147,7 +162,7 @@ def test_timeout(client):
 
 def test_java(client, classpath, mutual, legacy=False):
     auth = "required" if mutual else "none"
-    proxy, cluster = port(), port()
+    proxy, cluster = port(), cluster_port()
     command = ["java", "-cp", classpath, "-Dcoherence.cluster=cpp-tls",
                "-Djava.net.preferIPv4Stack=true", "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
                f"-Dcoherence.clusterport={cluster}", f"-Dtest.proxy.port={proxy}",
@@ -194,7 +209,9 @@ def test_java(client, classpath, mutual, legacy=False):
 
         if legacy:
             attempt("TLS 1.2 compatibility", endpoint=proxy, hybrid=False)
-            attempt("hybrid required against TLS 1.2", "TLS handshake failed", endpoint=proxy)
+            attempt("hybrid required against TLS 1.2", "ConnectionException",
+                    server_error=b"client supported protocol versions [TLSv1.3] are not accepted",
+                    endpoint=proxy)
             return
         for discovery in (False, True):
             endpoint = cluster if discovery else proxy
