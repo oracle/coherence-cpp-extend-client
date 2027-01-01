@@ -8,6 +8,7 @@
 #define COH_RUNNABLE_CACHE_EVENT_HPP
 
 #include "coherence/lang.ns"
+#include "coherence/util/tracing/Tracing.hpp"
 
 #include "coherence/util/Listeners.hpp"
 #include "coherence/util/MapEvent.hpp"
@@ -163,6 +164,8 @@ class COH_EXPORT RunnableCacheEvent
         /**
         * Optional Listeners object containing MapListener objects.
         */
+        const coherence::util::tracing::TraceContext m_traceContext;
+
         FinalView<Listeners> f_vListeners;
 
         /**

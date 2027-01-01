@@ -40,7 +40,7 @@ int32_t NoStorageMembers::getTypeId() const
 
 // ----- internal methods ---------------------------------------------------
 
-void NoStorageMembers::onRun(AbstractPofResponse::Handle /*hResponse*/)
+void NoStorageMembers::run()
     {
     Channel::Handle          hChannel   = getChannel();
     RemoteNamedCache::Handle hCache     = cast<RemoteNamedCache::Handle>(hChannel->getReceiver());

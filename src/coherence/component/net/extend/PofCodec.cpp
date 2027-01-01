@@ -16,6 +16,10 @@
 #include "coherence/util/Binary.hpp"
 
 #include <algorithm>
+#include "coherence/util/HashMap.hpp"
+#include "coherence/util/Iterator.hpp"
+#include "private/coherence/component/net/extend/AbstractPofMessage.hpp"
+#include "private/coherence/component/net/extend/TracingCodec.hpp"
 
 COH_OPEN_NAMESPACE4(coherence,component,net,extend)
 
@@ -70,6 +74,18 @@ void PofCodec::encode(Channel::View vChannel, Message::View vMessage,
     // write the Message properties
     vpoMessage->writeExternal(hWriter);
 
+    int32_t traceProperty = TracingCodec::property(vChannel->getMessageFactory(), vMessage->getTypeId());
+    if (traceProperty >= 0)
+        {
+        coherence::util::HashMap::Handle carrier = coherence::util::HashMap::create();
+        const auto& context = cast<AbstractPofMessage::View>(vMessage)->getTraceContext();
+        for (const auto& entry : context)
+            {
+            carrier->put(String::create(entry.first.c_str()), String::create(entry.second.c_str()));
+            }
+        hWriter->writeMap(traceProperty, carrier);
+        }
+
     // write the future properties
     hWriter->writeRemainder((vEvolvable == NULL) ? NULL : vEvolvable->getFutureData());
     }
@@ -100,6 +116,25 @@ Message::Handle PofCodec::decode(Channel::View vChannel,
 
     // read the Message properties
     hpoMessage->readExternal(hReader);
+
+    int32_t traceProperty = TracingCodec::property(vChannel->getMessageFactory(), nTypeId);
+    if (traceProperty >= 0)
+        {
+        coherence::util::Map::View carrier = hReader->readMap(traceProperty);
+        coherence::util::tracing::TraceContext context;
+        if (carrier != NULL)
+            {
+            for (coherence::util::Iterator::Handle iter = carrier->entrySet()->iterator(); iter->hasNext();)
+                {
+                coherence::util::Map::Entry::View entry = cast<coherence::util::Map::Entry::View>(iter->next());
+                String::View key = cast<String::View>(entry->getKey(), false);
+                String::View value = cast<String::View>(entry->getValue(), false);
+                if (key != NULL && value != NULL)
+                    context[std::string(key->getCString())] = value->getCString();
+                }
+            }
+        cast<AbstractPofMessage::Handle>(hMessage)->setTraceContext(context);
+        }
 
     // read the future properties
     Binary::View vBinFuture = hReader->readRemainder();

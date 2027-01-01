@@ -38,7 +38,7 @@ String::View CacheServiceProtocol::getName() const
 
 int32_t CacheServiceProtocol::getCurrentVersion() const
     {
-    return 1;
+    return 2;
     }
 
 int32_t CacheServiceProtocol::getSupportedVersion() const

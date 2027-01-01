@@ -14,6 +14,7 @@
 #include "coherence/io/pof/PofReader.hpp"
 #include "coherence/io/pof/PofWriter.hpp"
 #include "coherence/util/Binary.hpp"
+#include "coherence/util/tracing/Tracing.hpp"
 #include "coherence/util/Describable.hpp"
 
 #include "private/coherence/net/messaging/Channel.hpp"
@@ -150,9 +151,17 @@ class COH_EXPORT AbstractPofMessage
         virtual void setImplVersion(int32_t nVersion);
 
 
+    public:
+        const coherence::util::tracing::TraceContext& getTraceContext() const
+            { return m_traceContext; }
+        void setTraceContext(const coherence::util::tracing::TraceContext& context)
+            { m_traceContext = context; }
+
     // ----- data members ---------------------------------------------------
 
     protected:
+        coherence::util::tracing::TraceContext m_traceContext;
+
         /**
         * The Channel through which the Message will be sent, was sent, or
         * was received.

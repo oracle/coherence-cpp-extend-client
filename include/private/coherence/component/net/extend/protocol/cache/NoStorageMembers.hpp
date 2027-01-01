@@ -9,7 +9,7 @@
 
 #include "coherence/lang.ns"
 
-#include "private/coherence/component/net/extend/protocol/cache/NamedCacheRequest.hpp"
+#include "private/coherence/component/net/extend/AbstractPofMessage.hpp"
 
 COH_OPEN_NAMESPACE6(coherence,component,net,extend,protocol,cache)
 
@@ -21,7 +21,7 @@ COH_OPEN_NAMESPACE6(coherence,component,net,extend,protocol,cache)
  */
 class COH_EXPORT NoStorageMembers
     : public class_spec<NoStorageMembers,
-        extends<NamedCacheRequest> >
+        extends<AbstractPofMessage> >
     {
     friend class factory<NoStorageMembers>;
 
@@ -49,11 +49,11 @@ class COH_EXPORT NoStorageMembers
 
     // ----- internal methods -----------------------------------------------
 
-    protected:
+    public:
         /**
-         * {@inheritDoc}
+         * Dispatch the notification. This is not a request and has no request ID.
          */
-        virtual void onRun(AbstractPofResponse::Handle hResponse);
+        virtual void run();
 
     // ----- constants ------------------------------------------------------
 

@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- Copyright (c) 2027, Oracle and/or its affiliates. UPL 1.0 https://oss.oracle.com/licenses/upl. -->
+<ivy-module version="2.0">
+  <info organisation="oracle" module="cpp-tracing-tests"/>
+  <dependencies>
+    <dependency org="io.opentelemetry" name="opentelemetry-sdk-extension-autoconfigure" rev="1.69.1" conf="default"/>
+  </dependencies>
+</ivy-module>
