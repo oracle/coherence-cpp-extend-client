@@ -9,6 +9,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -39,9 +40,14 @@ def credentials(openssl):
         run(*request, "-newkey", "rsa:2048", "-x509", "-days", "1",
             "-subj", f"/CN={ca}", "-addext", "basicConstraints=critical,CA:TRUE",
             "-keyout", f"{ca}.key", "-out", f"{ca}.pem")
+    Path("passphrase").write_text(secrets.token_hex(24))
+    Path("wrong-passphrase").write_text(secrets.token_hex(24))
     for name, algorithm in [("server", "rsa:2048"), ("client", "rsa:2048"),
                             *[(f"ml{n}", f"ML-DSA-{n}") for n in (44, 65, 87)]]:
-        run(*request, "-newkey", algorithm, "-subj", f"/CN={name}",
+        req = request if name in ("server", "ml44") else [
+            opt for opt in request if opt != "-noenc"
+        ] + ["-passout", "file:passphrase"]
+        run(*req, "-newkey", algorithm, "-subj", f"/CN={name}",
             "-keyout", f"{name}.key", "-out", "request.csr")
         usage = "serverAuth" if name == "server" else "clientAuth"
         Path("extensions.cnf").write_text(f"basicConstraints=CA:FALSE\nextendedKeyUsage={usage}\n"
@@ -51,7 +57,7 @@ def credentials(openssl):
 
 
 def configure(endpoint, discovery=False, identity=None, host="localhost", ca="ca", hybrid=True,
-              key=None, timeout="8s"):
+              key=None, timeout="8s", password="passphrase"):
     tree = ET.parse(FIXTURES / "extend-cache-config.xml")
     scheme = tree.find(".//remote-cache-scheme")
     ET.SubElement(scheme, "cluster-name").text = "cpp-tls"
@@ -70,6 +76,8 @@ def configure(endpoint, discovery=False, identity=None, host="localhost", ca="ca
         manager = ET.SubElement(tls, "identity-manager")
         ET.SubElement(manager, "cert").text = f"{identity}.pem"
         ET.SubElement(manager, "key").text = f"{key or identity}.key"
+        if identity != "ml44":
+            ET.SubElement(manager, "password-file").text = password
     tree.write("client.xml")
 
 
@@ -89,6 +97,52 @@ def running(command, log):
             except subprocess.TimeoutExpired:
                 server.kill()
                 server.wait()
+
+
+def probe(client, mode):
+    binary = client.with_name("tls-probe" + client.suffix)
+    result = subprocess.run([binary, mode, "client.xml"], stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True, timeout=30)
+    if result.returncode:
+        raise RuntimeError(f"TLS {mode} failed\n{result.stdout}")
+    return result.stdout
+
+
+def test_signatures(client, openssl):
+    # Require the peer to verify a client signature with exactly the requested
+    # algorithm. Echoed application data demonstrates a completed handshake.
+    for level in (44, 65, 87):
+        endpoint = port()
+        configure(endpoint, identity=f"ml{level}")
+        command = [openssl, "s_server", "-accept", f"{HOST}:{endpoint}", "-rev",
+                   "-cert", "server.pem", "-key", "server.key", "-CAfile", "ca.pem",
+                   "-Verify", "1", "-verify_return_error", "-tls1_3", "-groups", GROUP,
+                   "-client_sigalgs", f"mldsa{level}"]
+        with running(command, "openssl.log") as server:
+            for _ in range(100):
+                if server.poll() is not None:
+                    raise RuntimeError("OpenSSL signature test server terminated")
+                if "ACCEPT" in Path("openssl.log").read_text(errors="replace"):
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("OpenSSL signature test server never started")
+            output = probe(client, "identity")
+            if "Authenticated TLS exchange passed" not in output:
+                raise RuntimeError(output)
+            print(f"PASS ML-DSA-{level} client authentication with OpenSSL", flush=True)
+
+
+def test_timeout(client):
+    with socket.socket() as listener:
+        listener.bind((HOST, 0))
+        listener.listen()
+        configure(listener.getsockname()[1], timeout="1s")
+        result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=10)
+        if result.returncode != 1 or "TLS handshake timeout" not in result.stdout:
+            raise RuntimeError(f"Missing handshake timeout\n{result.stdout}")
+        print("PASS stalled handshake timed out", flush=True)
 
 
 def test_java(client, classpath, mutual, legacy=False):
@@ -114,12 +168,20 @@ def test_java(client, classpath, mutual, legacy=False):
         else:
             raise RuntimeError("Java proxy never started")
 
-        def attempt(label, expected=None, **options):
+        def attempt(label, expected=None, server_error=None, **options):
             configure(**options)
+            offset = Path("java.log").stat().st_size
             result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
                                     stderr=subprocess.STDOUT, text=True, timeout=30)
             output = result.stdout
             if expected:
+                if server_error:
+                    # JSSE may close TCP before the TLS alert reaches the client.
+                    # Verify the rejection at its source for this attempt only.
+                    with open("java.log", "rb") as trace:
+                        trace.seek(offset)
+                        if server_error not in trace.read():
+                            raise RuntimeError(f"Missing server rejection for {label}")
                 if result.returncode != 1 or not re.search(expected, output, re.I):
                     raise RuntimeError(f"{label} did not reject as expected\n{output}")
                 print(f"PASS rejected {label}", flush=True)
@@ -141,8 +203,14 @@ def test_java(client, classpath, mutual, legacy=False):
             attempt(label, endpoint=endpoint, discovery=discovery,
                     host="localhost" if discovery else HOST,
                     identity="client" if mutual else None)
+            output = probe(client, "reconnect")
+            if (output.count(f"Extend TLS verified TLSv1.3 group={GROUP}") < 2
+                    or "Reconnected cache put, get and remove passed" not in output):
+                raise RuntimeError(f"Missing verified reconnect\n{output}")
+            print(f"PASS {label} reconnect with retained handle and large value", flush=True)
             if mutual:
-                attempt(label + " without client identity", "certificate_required|bad_certificate|certificate required|TLS read failed",
+                attempt(label + " without client identity", "ConnectionException",
+                        server_error=b"Empty client certificate chain",
                         endpoint=endpoint, discovery=discovery)
             else:
                 attempt(label + " wrong host", "hostname mismatch", endpoint=endpoint,
@@ -151,6 +219,8 @@ def test_java(client, classpath, mutual, legacy=False):
                          Path("java.log").read_text(errors="replace"), re.I):
             raise RuntimeError("Missing hybrid key share in Java ServerHello")
         attempt("untrusted CA", "TLS server verification failed", endpoint=proxy, ca="other")
+        attempt("incorrect client key password", "TLS client private key failed",
+                endpoint=proxy, identity="client", password="wrong-passphrase")
         attempt("mismatched client key", "TLS client private key failed",
                 endpoint=proxy, identity="client", key="server")
 
@@ -177,6 +247,8 @@ def main():
         try:
             os.chdir(tmp)
             credentials(openssl)
+            test_signatures(client, openssl)
+            test_timeout(client)
             test_java(client, classpath, False)
             test_java(client, classpath, True)
             test_java(client, classpath, False, legacy=True)

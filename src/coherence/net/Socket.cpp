@@ -208,6 +208,10 @@ void Socket::close()
     // deletion of the NativeSocket (in our destructor), to do the close
     COH_SYNCHRONIZED (this)
         {
+        if (m_pTls)
+            {
+            m_pTls->shutdown();
+            }
         ensureNativeSocket()->shutdown();
         m_fClosed     = true;
         m_hInput      = NULL;
@@ -591,6 +595,10 @@ void Socket::SocketOutput::close()
     Socket::Handle hSocket = f_hSocket;
     COH_SYNCHRONIZED (hSocket)
         {
+        if (hSocket->m_pTls)
+            {
+            hSocket->m_pTls->shutdown();
+            }
         hSocket->ensureNativeSocket()->shutdown(/*fIn*/ false, /*fOut*/ true);
         hSocket->m_hOutput = NULL;
         }

@@ -39,6 +39,7 @@
 
 COH_OPEN_NAMESPACE3(coherence,component,util)
 
+using coherence::component::net::extend::RemoteNameService;
 using coherence::component::net::extend::protocol::TcpInitiatorProtocol;
 using coherence::component::net::extend::util::TcpUtil;
 using coherence::io::BufferedInputStream;
@@ -193,6 +194,8 @@ PofConnection::Handle TcpInitiator::openConnection()
     // determine the Socket connect timeout
     int32_t cMillis = std::max(0, (int32_t) getConnectTimeout());
 
+    bool fSecure = f_vSsl != NULL && !instanceof<RemoteNameService::View>(getParentService());
+
     // open a new connection
     List::Handle     hListAddr     = ArrayList::create();
     Iterator::Handle hIterRedirect = NULL;
@@ -246,7 +249,7 @@ PofConnection::Handle TcpInitiator::openConnection()
                 COH_LOG("Redirecting Socket to " << vsAddr, 5);
                 }
 
-            int64_t lStart = System::safeTimeMillis();
+            int64_t lStart = fSecure ? System::safeTimeMillis() : 0;
             hSocket->connect(vAddr, cMillis);
             COH_LOG("Connected Socket to " << vsAddr, 3);
             if (nSubport != -1)
@@ -258,7 +261,7 @@ PofConnection::Handle TcpInitiator::openConnection()
             // The NameService uses a separate TCP connection. A proxy
             // returned by discovery must use the same TLS policy as a
             // direct proxy, including on every redirect and reconnect.
-            if (f_vSsl != NULL && !instanceof<coherence::component::net::extend::RemoteNameService::View>(getParentService()))
+            if (fSecure)
                 {
                 int64_t cRemaining = cMillis == 0 ? 0 :
                         std::max<int64_t>(1, cMillis - (System::safeTimeMillis() - lStart));
@@ -356,9 +359,14 @@ void TcpInitiator::configure(XmlElement::View vXml)
         // <tcp-initiator>
         vXmlCat = vXml->getSafeElement("tcp-initiator");
 
-        XmlElement::View vProvider = vXmlCat->getElement("socket-provider");
-        if (vProvider != NULL)
+        Iterator::Handle hProviders = vXmlCat->getElements("socket-provider");
+        if (hProviders->hasNext())
             {
+            XmlElement::View vProvider = cast<XmlElement::View>(hProviders->next());
+            if (hProviders->hasNext())
+                {
+                COH_THROW(IllegalArgumentException::create("Duplicate socket-provider"));
+                }
             XmlElement::View vSsl = vProvider->getElement("ssl");
             if (vSsl == NULL || vProvider->getElementList()->size() != 1)
                 {

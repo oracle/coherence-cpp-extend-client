@@ -20,8 +20,11 @@
 #endif
 
 #include <algorithm>
+#include <chrono>
+#include <condition_variable>
 #include <cstring>
 #include <exception>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <set>
@@ -111,15 +114,23 @@ namespace
                 auto identity = xml->getElement("identity-manager");
                 if (identity != NULL)
                     {
-                    validate(identity, {"key", "cert"});
+                    validate(identity, {"key", "cert", "password-file"});
                     auto key = required(identity, "key");
                     auto cert = required(identity, "cert");
-                    // Never prompt on a service thread for a passphrase.
-                    SSL_CTX_set_default_passwd_cb(ctx.get(), [](char*, int, int, void*) { return 0; });
+                    // Never prompt on a service thread or store a password in XML.
+                    std::ifstream password;
+                    if (identity->getElement("password-file") != NULL)
+                        {
+                        password.open(required(identity, "password-file")->getCString());
+                        check(password.is_open(), "client password file");
+                        }
+                    SSL_CTX_set_default_passwd_cb(ctx.get(), readPassword);
+                    SSL_CTX_set_default_passwd_cb_userdata(ctx.get(), &password);
                     check(SSL_CTX_use_certificate_chain_file(ctx.get(), cert->getCString()) == 1,
                             "client certificate");
                     check(SSL_CTX_use_PrivateKey_file(ctx.get(), key->getCString(), SSL_FILETYPE_PEM) == 1
                             && SSL_CTX_check_private_key(ctx.get()) == 1, "client private key");
+                    SSL_CTX_set_default_passwd_cb_userdata(ctx.get(), nullptr);
                     }
 
                 m_ssl.reset(SSL_new(ctx.get()));
@@ -196,6 +207,20 @@ namespace
                 return static_cast<size32_t>(SSL_pending(m_ssl.get()));
                 }
 
+            void shutdown() override
+                {
+                std::lock_guard<std::mutex> guard(m_lock);
+                if (!m_closed && !m_writePending)
+                    {
+                    // Best effort close_notify. The socket is nonblocking and
+                    // closing must never wait for the peer's response.
+                    ERR_clear_error();
+                    SSL_shutdown(m_ssl.get());
+                    }
+                m_closed = true;
+                m_ready.notify_all();
+                }
+
         private:
             // A single SSL object is shared by the reader and writer. Never
             // hold its lock while waiting for network readiness. Socket owns
@@ -203,15 +228,37 @@ namespace
             size32_t transfer(octet_t* in, const octet_t* out, size32_t cb, int64_t millis)
                 {
                 std::unique_lock<std::mutex> guard(m_lock);
+                // After WANT_WRITE, OpenSSL requires the same write to be
+                // retried before any other call that could trigger I/O.
+                if (in && m_writePending)
+                    {
+                    m_ready.wait_for(guard, std::chrono::milliseconds(millis),
+                            [this] { return !m_writePending || m_closed; });
+                    return m_closed ? NativeSocket::npos : 0;
+                    }
+                if (m_closed)
+                    {
+                    return NativeSocket::npos;
+                    }
                 size_t count = 0;
                 ERR_clear_error();
                 int rc = in ? SSL_read_ex(m_ssl.get(), in, cb, &count)
                             : SSL_write_ex(m_ssl.get(), out, cb, &count);
+                int error = rc == 1 ? SSL_ERROR_NONE : SSL_get_error(m_ssl.get(), rc);
+                if (out)
+                    {
+                    bool wasPending = m_writePending;
+                    m_writePending = error == SSL_ERROR_WANT_WRITE;
+                    if (wasPending && !m_writePending)
+                        {
+                        m_ready.notify_all();
+                        }
+                    }
                 if (rc == 1)
                     {
                     return static_cast<size32_t>(count);
                     }
-                int error = SSL_get_error(m_ssl.get(), rc);
+                m_closed = error != SSL_ERROR_WANT_READ && error != SSL_ERROR_WANT_WRITE;
                 if (error == SSL_ERROR_ZERO_RETURN)
                     {
                     return NativeSocket::npos;
@@ -235,6 +282,16 @@ namespace
                             << X509_verify_cert_error_string(status));
                     }
                 check(error == SSL_ERROR_WANT_READ || error == SSL_ERROR_WANT_WRITE, operation);
+                }
+
+            static int readPassword(char* buffer, int length, int, void* data) noexcept
+                {
+                auto stream = static_cast<std::ifstream*>(data);
+                if (stream == nullptr || !stream->getline(buffer, length))
+                    {
+                    return 0;
+                    }
+                return static_cast<int>(std::strlen(buffer));
                 }
 
             static long control(BIO*, int command, long, void*)
@@ -288,6 +345,9 @@ namespace
 
             NativeSocket& m_socket;
             std::mutex m_lock;
+            std::condition_variable m_ready;
+            bool m_closed = false;
+            bool m_writePending = false;
             std::exception_ptr m_exception;
             std::unique_ptr<BIO_METHOD, decltype(&BIO_meth_free)> m_method{nullptr, BIO_meth_free};
             std::unique_ptr<SSL, decltype(&SSL_free)> m_ssl{nullptr, SSL_free};

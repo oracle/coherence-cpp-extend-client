@@ -45,6 +45,7 @@ int main(int argc, char* argv[])
     catch (const Exception::View& error)
         {
         std::cerr << error << std::endl;
+        CacheFactory::shutdown();
         return 1;
         }
     }

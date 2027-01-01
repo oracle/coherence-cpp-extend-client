@@ -23,6 +23,7 @@ class TlsSession
         virtual size32_t read(octet_t* ab, size32_t cb, int64_t cMillis) = 0;
         virtual size32_t write(const octet_t* ab, size32_t cb, int64_t cMillis) = 0;
         virtual size32_t available() = 0;
+        virtual void shutdown() = 0;
     };
 
 COH_CLOSE_NAMESPACE2

@@ -137,6 +137,81 @@ The resulting files:
 * `dist/14.1.2.0.0b0/include` - the public header files
 * `dist/14.1.2.0.0b0/lib` - the Coherence for C++ shared library
 
+## TLS for Extend
+
+Build the shared library with OpenSSL 3.5 or newer. From the repository root,
+after setting up the native build environment, run
+
+```sh
+ant -f prj/coherence/build.xml -Dopenssl.dir=/opt/openssl -Dbuild.type=release clean build
+```
+
+Supply the installation prefix containing `include/openssl` and `lib`.
+Set `-Dopenssl.lib.dir` for a different library directory such as `lib64`.
+Make the corresponding shared libraries available to the operating system
+loader at runtime. On Windows put the OpenSSL DLL directory on `PATH`.
+The SDK distribution does not bundle OpenSSL. Use a clean build when
+changing the provider or switching between build modes.
+
+Configure the proxy inside the remote scheme's `initiator-config`. For
+one-way TLS over a direct connection, use a configuration like this one.
+
+```xml
+<tcp-initiator>
+  <socket-provider>
+    <ssl>
+      <server-name>proxy.example.com</server-name>
+      <trust-manager>
+        <cert>/etc/coherence/proxy-ca.pem</cert>
+      </trust-manager>
+      <require-hybrid>true</require-hybrid>
+    </ssl>
+  </socket-provider>
+  <remote-addresses>
+    <socket-address>
+      <address>proxy.example.com</address>
+      <port>20000</port>
+    </socket-address>
+  </remote-addresses>
+</tcp-initiator>
+```
+
+For mTLS, add the following element inside `ssl`. Use a PEM chain with the
+client certificate first and its matching PEM private key. The optional
+password file supplies the first line to OpenSSL for an encrypted key.
+Restrict access to both files to the client process. Credentials are read
+on each connection, including reconnects.
+
+```xml
+<identity-manager>
+  <cert>/etc/coherence/client-chain.pem</cert>
+  <key>/etc/coherence/client-key.pem</key>
+  <password-file>/run/secrets/client-key-password</password-file>
+</identity-manager>
+```
+
+For discovery, replace `remote-addresses` with `name-service-addresses` and
+use the cluster host and port. Set `cluster-name` and `proxy-service-name`
+on the remote scheme. NameService discovery uses a separate plaintext
+connection. Use direct endpoints if discovery must be confidential.
+The client verifies the proxy's chain against the specified CA bundle and
+checks its certificate SAN against the configured DNS name or IP address.
+Every discovered or redirected proxy must match that same identity.
+A DNS name is also used for SNI.
+
+With `require-hybrid` set to `true`, the connection requires TLS 1.3 and
+`X25519MLKEM768`. Omitting this setting allows OpenSSL's configured groups
+and TLS 1.2 or newer. A TLS configuration never falls back to plaintext.
+Omitting `socket-provider` retains plaintext TCP. Builds without
+`openssl.dir` reject TLS configuration.
+
+The [TLS workflow](.github/workflows/extend-tls.yml) runs against the mainline
+CE server on JDK 25. It checks hybrid negotiation, cache operations and
+reconnection on Linux, macOS and Windows. A separate OpenSSL peer requires
+ML-DSA-44, ML-DSA-65 and ML-DSA-87 client signatures. Java mTLS uses RSA
+certificates. Check the deployed peer's signature support separately from
+its key exchange support.
+
 # <a name="cli-hello"></a>CLI Hello Coherence Example
 
 The following example illustrates starting a **storage enabled** Coherence Server,
