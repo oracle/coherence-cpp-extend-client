@@ -97,12 +97,21 @@ void RemoteCacheService::releaseCache(NamedCache::Handle hMap)
         }
     }
 
-void RemoteCacheService::releaseCaches()
+void RemoteCacheService::releaseCaches(ConnectionEvent::View vEvt)
     {
     ScopedReferenceStore::Handle hStoreCache = f_hStoreRemoteNamedCache;
 
     COH_SYNCHRONIZED (hStoreCache)
         {
+        // Connection notifications are asynchronous. A retained cache may
+        // already have reopened on another connection. Check under the same
+        // lock that ensureCache holds while installing the replacement.
+        Channel::View vChannel = m_hChannel;
+        if (NULL != vChannel && vChannel->getConnection() != vEvt->getConnection())
+            {
+            return;
+            }
+
         for (Iterator::Handle hIter = hStoreCache->getAllCaches()->iterator();
                 hIter->hasNext();)
             {
@@ -144,14 +153,14 @@ ServiceInfo::ServiceType RemoteCacheService::getServiceType() const
 
 void RemoteCacheService::connectionClosed(ConnectionEvent::View vEvt)
     {
-    RemoteCacheService::releaseCaches();
+    RemoteCacheService::releaseCaches(vEvt);
 
     RemoteService::connectionClosed(vEvt);
     }
 
 void RemoteCacheService::connectionError(ConnectionEvent::View vEvt)
     {
-    RemoteCacheService::releaseCaches();
+    RemoteCacheService::releaseCaches(vEvt);
 
     RemoteService::connectionError(vEvt);
     }

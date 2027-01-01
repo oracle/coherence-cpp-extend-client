@@ -9,7 +9,7 @@
 #include "coherence/io/IOException.hpp"
 #include "coherence/io/OctetArrayReadBuffer.hpp"
 
-#include "private/coherence/native/NativeSocket.hpp"
+#include "private/coherence/native/TlsSession.hpp"
 #include "private/coherence/net/SocketTimeoutException.hpp"
 #include "private/coherence/util/logging/Logger.hpp"
 
@@ -29,6 +29,7 @@ using coherence::net::SocketTimeoutException;
 
 Socket::Socket(NativeSocket* pNative)
         : m_pNative(pNative ? pNative : NativeSocket::create()),
+          m_pTls(NULL),
           f_vAddrLocal(self(),  NULL, /*fMutable*/ true),
           f_vAddrRemote(self(), NULL, /*fMutable*/ true),
           m_cMillisTimeout(0), m_cMillisSendTimeout(0),
@@ -44,6 +45,7 @@ Socket::Socket(NativeSocket* pNative)
 
 Socket::~Socket()
     {
+    delete m_pTls;
     NativeSocket* pNative = m_pNative;
     if (pNative)
         {
@@ -165,6 +167,12 @@ void Socket::connect(SocketAddress::View vAddrRemote, int64_t cMillis)
         }
     }
 
+void Socket::startTls(coherence::run::xml::XmlElement::View vSsl, int64_t cMillis)
+    {
+    COH_ENSURE(m_pTls == NULL);
+    m_pTls = coherence::native::TlsSession::connect(*ensureNativeSocket(true), vSsl, cMillis);
+    }
+
 bool Socket::isConnected() const
     {
     return NULL != getRemoteSocketAddress();
@@ -200,6 +208,10 @@ void Socket::close()
     // deletion of the NativeSocket (in our destructor), to do the close
     COH_SYNCHRONIZED (this)
         {
+        if (m_pTls)
+            {
+            m_pTls->shutdown();
+            }
         ensureNativeSocket()->shutdown();
         m_fClosed     = true;
         m_hInput      = NULL;
@@ -349,8 +361,10 @@ size32_t Socket::readInternal(octet_t* ab, size32_t cb)
            COH_THROW (InterruptedIOException::create("socket read interrupt"));
            }
 
-        size32_t cRead = ensureNativeSocket(true)->read(ab, cb,
-                cMillis ? std::min(cMillisIntr, cMillis) : cMillisIntr);
+        NativeSocket* pSocket = ensureNativeSocket(true);
+        int64_t cWait = cMillis ? std::min(cMillisIntr, cMillis) : cMillisIntr;
+        size32_t cRead = m_pTls == NULL ? pSocket->read(ab, cb, cWait)
+                : m_pTls->read(ab, cb, cWait);
 
         if ((cRead == 0 || cRead == NativeSocket::npos) && Thread::interrupted())
             {
@@ -404,8 +418,10 @@ void Socket::writeInternal(const octet_t* ab, size32_t cb)
                    cb - cbRemain));
             }
 
-        size32_t cWrite = ensureNativeSocket(true)->write(ab, cbRemain,
-                cMillis ? std::min(cMillisIntr, cMillis) : cMillisIntr);
+        NativeSocket* pSocket = ensureNativeSocket(true);
+        int64_t cWait = cMillis ? std::min(cMillisIntr, cMillis) : cMillisIntr;
+        size32_t cWrite = m_pTls == NULL ? pSocket->write(ab, cbRemain, cWait)
+                : m_pTls->write(ab, cbRemain, cWait);
 
         if ((cWrite == 0 || cWrite == NativeSocket::npos) && Thread::interrupted())
             {
@@ -525,7 +541,8 @@ size32_t Socket::SocketInput::read(Array<octet_t>::Handle hab, size32_t i,
 
 size32_t Socket::SocketInput::available()
     {
-    return f_hSocket->ensureNativeSocket(true)->available();
+    NativeSocket* pSocket = f_hSocket->ensureNativeSocket(true);
+    return f_hSocket->m_pTls == NULL ? pSocket->available() : f_hSocket->m_pTls->available();
     }
 
 void Socket::SocketInput::close()
@@ -578,6 +595,10 @@ void Socket::SocketOutput::close()
     Socket::Handle hSocket = f_hSocket;
     COH_SYNCHRONIZED (hSocket)
         {
+        if (hSocket->m_pTls)
+            {
+            hSocket->m_pTls->shutdown();
+            }
         hSocket->ensureNativeSocket()->shutdown(/*fIn*/ false, /*fOut*/ true);
         hSocket->m_hOutput = NULL;
         }

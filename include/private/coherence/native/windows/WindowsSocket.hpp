@@ -337,6 +337,19 @@ class COH_EXPORT WindowsSocket
     // ----- NativeSocket interface -----------------------------------------
 
     public:
+        virtual void setNonBlocking()
+            {
+            u_long nMode = 1;
+            COH_ENSURE_SOCKET(::ioctlsocket(m_nSocket, FIONBIO, &nMode));
+            }
+
+        virtual void waitReady(bool fRead, int64_t cMillis)
+            {
+            select(fRead ? channel_in : channel_out, cMillis);
+            }
+
+
+    public:
         /**
         * {@inheritDoc}
         */

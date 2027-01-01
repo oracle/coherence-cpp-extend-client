@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <signal.h>
 #include <sstream>
 #include <string.h>
@@ -325,7 +326,7 @@ class COH_EXPORT PosixSocket
                     }
 
                 nResult = ::recv(nSocket, ab, cb, m_nRxFlags); // optimitic recv (try to avoid select cost)
-                if (nResult < 0 && !fBlocking && select(chan, cMillisTimeout) == chan)
+                if (nResult < 0 && !fBlocking && cMillisTimeout > 0 && select(chan, cMillisTimeout) == chan)
                     {
                     // prior recv was optimistic non-blocking, try again after select
                     nResult = ::recv(nSocket, ab, cb, m_nRxFlags);
@@ -347,7 +348,7 @@ class COH_EXPORT PosixSocket
                     }
 
                 nResult = ::send(nSocket, ab, cb, m_nTxFlags); // optimistic send (try to avoid select cost)
-                if (nResult < 0 && !fBlocking && select(chan, cMillisTimeout) == chan)
+                if (nResult < 0 && !fBlocking && cMillisTimeout > 0 && select(chan, cMillisTimeout) == chan)
                     {
                     // prior send was optimistic non-blocking, try again after select
                     nResult = ::send(nSocket, ab, cb, m_nTxFlags); // select indicated send ready
@@ -387,6 +388,25 @@ class COH_EXPORT PosixSocket
 
 
     // ----- NativeSocket interface -----------------------------------------
+
+    public:
+        virtual void setNonBlocking()
+            {
+            int nFlags = ::fcntl(m_nSocket, F_GETFL);
+            COH_ENSURE_SOCKET(nFlags == -1);
+            COH_ENSURE_SOCKET(::fcntl(m_nSocket, F_SETFL, nFlags | O_NONBLOCK));
+            m_fBlocking = false;
+            }
+
+        virtual void waitReady(bool fRead, int64_t cMillis)
+            {
+            pollfd fd = {m_nSocket, static_cast<short>(fRead ? POLLIN : POLLOUT), 0};
+            if (::poll(&fd, 1, static_cast<int>(cMillis)) < 0 && errno != EINTR)
+                {
+                COH_THROW_ERRNO(errno, "Socket poll failed");
+                }
+            }
+
 
     public:
         /**

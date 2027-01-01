@@ -227,20 +227,26 @@ void RemoteService::connectionOpened(ConnectionEvent::View /*vEvt*/)
     dispatchMemberEvent(MemberEvent::member_joined);
     }
 
-void RemoteService::connectionClosed(ConnectionEvent::View /*vEvt*/)
+void RemoteService::connectionClosed(ConnectionEvent::View vEvt)
     {
-    m_hChannel = NULL;
+    // A reconnect can replace the channel before this event is dispatched
+    // or between the ownership check and the update.
+    Channel::Handle hChannel = m_hChannel;
+    if (NULL != hChannel && hChannel->getConnection() == vEvt->getConnection())
+        {
+        COH_SYNCHRONIZED_MEMBER_WRITE
+            {
+            coh_synchronized_member_write.updateMember(m_hChannel, hChannel, Channel::Handle());
+            }
+        }
 
     dispatchMemberEvent(MemberEvent::member_leaving);
     dispatchMemberEvent(MemberEvent::member_left);
     }
 
-void RemoteService::connectionError(ConnectionEvent::View /*vEvt*/)
+void RemoteService::connectionError(ConnectionEvent::View vEvt)
     {
-    m_hChannel = NULL;
-
-    dispatchMemberEvent(MemberEvent::member_leaving);
-    dispatchMemberEvent(MemberEvent::member_left);
+    RemoteService::connectionClosed(vEvt);
     }
 
 

@@ -21,5 +21,18 @@
       <param name="project.include" value="${include.dir}/public:${build.include.dir}/public"/>
       <param name="project.source" value="${tests.dir}/compatibility/extend-smoke.cpp"/>
     </antcall>
+    <if>
+      <isset property="tls.tests"/>
+      <then>
+        <antcall target="build-import.build">
+          <param name="project.name" value="tls-probe"/>
+          <param name="build.artifact" value="tls-probe"/>
+          <param name="project.libs" value="${client.library}"/>
+          <param name="project.lib.dir" value="${build.lib.dir}"/>
+          <param name="project.include" value="${include.dir}:${include.dir}/public:${build.include.dir}/public"/>
+          <param name="project.source" value="${tests.dir}/compatibility/tls-probe.cpp"/>
+        </antcall>
+      </then>
+    </if>
   </target>
 </project>
