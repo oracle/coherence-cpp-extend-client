@@ -9,7 +9,9 @@ Build the core SDK normally, then build the adapter against its public installed
 headers and library. The CI reference is OpenTelemetry C++ 1.30.0, built with
 C++17 and `WITH_STL=CXX17`. Use the same OpenTelemetry ABI, compiler, C++ runtime,
 and debug/release configuration in the adapter and application. In particular,
-match the MSVC runtime and iterator debugging settings. The adapter is linked
+match the MSVC runtime and iterator debugging settings. For a TLS-enabled SDK,
+make its OpenSSL library directory available during linking and execution
+(`LD_LIBRARY_PATH` on Linux, `DYLD_LIBRARY_PATH` on macOS, `PATH` on Windows). The adapter is linked
 into the application so it uses the same OpenTelemetry global provider and
 thread context as application instrumentation.
 

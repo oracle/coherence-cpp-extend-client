@@ -30,6 +30,12 @@ for path in (root / "build/lib" / args.platform / "debug").glob("*"):
     if path.is_file():
         shutil.copy2(str(path), str(library / path.name))
 
+# Native linkers also need the SDK's transitive shared-library dependencies.
+# In particular, the runner's system OpenSSL may predate the TLS SDK's version.
+variable = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
+os.environ[variable] = os.pathsep.join([str(library), str(root / "build/openssl/lib"),
+                                      str(root / "build/openssl/bin"), os.environ.get(variable, "")])
+
 build = root / "build/tracing-adapter"
 subprocess.run(["cmake", "-S", str(root / "adapters/opentelemetry"), "-B", str(build),
                 "-DCOHERENCE_ROOT=" + str(sdk),
@@ -37,9 +43,6 @@ subprocess.run(["cmake", "-S", str(root / "adapters/opentelemetry"), "-B", str(b
                 "-DCOHERENCE_TRACING_TESTS=ON", "-DCMAKE_BUILD_TYPE=Debug",
                 "-DCMAKE_OSX_DEPLOYMENT_TARGET=15.0"], check=True)
 subprocess.run(["cmake", "--build", str(build), "--config", "Debug", "--parallel", "4"], check=True)
-variable = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
-os.environ[variable] = os.pathsep.join([str(library), str(root / "build/openssl/lib"),
-                                      str(root / "build/openssl/bin"), os.environ.get(variable, "")])
 subprocess.run(["ctest", "--test-dir", str(build), "-C", "Debug", "--output-on-failure"], check=True)
 name = "trace-probe.exe" if os.name == "nt" else "trace-probe"
 probe = build / "Debug" / name if os.name == "nt" else build / name
