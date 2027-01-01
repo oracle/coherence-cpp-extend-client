@@ -180,7 +180,7 @@ namespace
                     int error = SSL_get_error(ssl, rc);
                     retry(error, "handshake");
                     socket.waitReady(error == SSL_ERROR_WANT_READ,
-                            std::min(remaining, System::getInterruptResolution()));
+                            std::min<int64_t>(remaining, System::getInterruptResolution()));
                     }
 
                 const char* group = SSL_get0_group_name(ssl);
