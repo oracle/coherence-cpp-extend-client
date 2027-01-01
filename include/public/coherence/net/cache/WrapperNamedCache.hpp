@@ -179,6 +179,11 @@ class COH_EXPORT WrapperNamedCache
         virtual bool isActive() const;
 
         /**
+        * {@inheritDoc}
+        */
+        virtual bool isReady() const;
+
+        /**
          * {@inheritDoc}
          */
         virtual NamedCache::CacheServiceHandle getCacheService();

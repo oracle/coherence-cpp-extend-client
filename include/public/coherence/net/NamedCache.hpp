@@ -169,6 +169,23 @@ class COH_EXPORT NamedCache
             {
             return ViewBuilder::create(this);
             }
+        /**
+        * Return whether this cache is ready to service requests. An active
+        * distributed cache can be unready when its service has no storage
+        * members. Readiness is a point-in-time status, not a guarantee that a
+        * later operation will succeed.
+        *
+        * Local implementations default to isActive(). Extend implementations
+        * query the server using NamedCache protocol version 11 or later.
+        *
+        * @return true if the cache is ready; false otherwise
+        * @throws UnsupportedOperationException if the proxy does not support
+        *         the readiness operation
+        */
+        virtual bool isReady() const
+            {
+            return isActive();
+            }
     };
 
 COH_CLOSE_NAMESPACE2

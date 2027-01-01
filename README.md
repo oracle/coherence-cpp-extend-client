@@ -119,6 +119,20 @@ CI [selects the released versions](tests/scripts/coherence-releases.py) from
 Maven Central at run time. Each run covers one patch per released line.
 If you deploy an earlier patch, test your application against that exact version.
 
+## Cache readiness
+
+`NamedCache::isReady()` queries whether the backing cache service can service
+requests. Unlike `isActive()`, it returns false for an active distributed cache
+with no storage members. Near caches, continuous query caches, and cache wrappers
+forward the check to their backing cache. Released caches return false.
+
+Readiness requires NamedCache protocol 11 or later. The tested `14.1.2.0.x`,
+`15.1.1.0.x`, `26.1.0.0.x`, `26.10`, and `27.01-SNAPSHOT` server lines support it.
+The `14.1.1.0.x` line negotiates protocol 10 and throws
+`UnsupportedOperationException` for this operation; ordinary cache operations
+remain supported. Readiness is a point-in-time observation, so applications must
+still handle operation failures.
+
 ## Client maintenance policy
 
 We develop new features on `main` and reserve the `v14.1.1.0` and `v14.1.2.0`

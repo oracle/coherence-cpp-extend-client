@@ -1412,6 +1412,11 @@ CacheService::View ConverterCollections::ConverterNamedCache::getCacheService() 
     return getNamedCache()->getCacheService();
     }
 
+bool ConverterCollections::ConverterNamedCache::isReady() const
+    {
+    return getNamedCache()->isReady();
+    }
+
 bool ConverterCollections::ConverterNamedCache::isActive() const
     {
     return getNamedCache()->isActive();

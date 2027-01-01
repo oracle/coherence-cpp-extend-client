@@ -133,6 +133,11 @@ class COH_EXPORT NearCache
         /**
         * {@inheritDoc}
         */
+        virtual bool isReady() const;
+
+        /**
+        * {@inheritDoc}
+        */
         virtual void release();
 
         /**

@@ -612,6 +612,11 @@ class COH_EXPORT RemoteNamedCache
                  */
                  virtual void truncate();
 
+                 /**
+                 * {@inheritDoc}
+                 */
+                 virtual bool isReady() const;
+
 
             // ----- ObservableMap interface ----------------------------
 
@@ -1851,6 +1856,11 @@ class COH_EXPORT RemoteNamedCache
         * {@inheritDoc}
         */
         virtual bool isActive() const;
+
+        /**
+        * {@inheritDoc}
+        */
+        virtual bool isReady() const;
 
         /**
         * {@inheritDoc}

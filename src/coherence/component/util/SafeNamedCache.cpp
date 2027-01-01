@@ -184,6 +184,23 @@ String::View SafeNamedCache::getCacheName() const
     return f_vsCacheName;
     }
 
+bool SafeNamedCache::isReady() const
+    {
+    try
+        {
+        NamedCache::View vCache = m_hNamedCache;
+        return vCache != NULL && vCache->isReady();
+        }
+    catch (UnsupportedOperationException::View e)
+        {
+        COH_THROW (e);
+        }
+    catch (Exception::View)
+        {
+        return false;
+        }
+    }
+
 bool SafeNamedCache::isActive() const
     {
     try

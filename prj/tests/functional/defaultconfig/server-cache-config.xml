@@ -11,6 +11,10 @@
 
   <caching-scheme-mapping>
     <cache-mapping>
+      <cache-name>dist-readiness-unavailable</cache-name>
+      <scheme-name>readiness-no-storage</scheme-name>
+    </cache-mapping>
+    <cache-mapping>
       <cache-name>local-*</cache-name>
       <scheme-name>local-default</scheme-name>
     </cache-mapping>
@@ -42,6 +46,15 @@
   </caching-scheme-mapping>
 
   <caching-schemes>
+    <distributed-scheme>
+      <scheme-name>readiness-no-storage</scheme-name>
+      <service-name>ReadinessNoStorage</service-name>
+      <serializer>pof</serializer>
+      <local-storage>false</local-storage>
+      <backing-map-scheme>
+        <local-scheme/>
+      </backing-map-scheme>
+    </distributed-scheme>
     <local-scheme>
       <scheme-name>local-default</scheme-name>
     </local-scheme>

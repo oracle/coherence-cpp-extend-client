@@ -900,6 +900,12 @@ CacheService::View ContinuousQueryCache::getCacheService() const
     return getCache()->getCacheService();
     }
 
+bool ContinuousQueryCache::isReady() const
+    {
+    NamedCache::Handle hCache = m_hCache;
+    return hCache != NULL && hCache->isReady();
+    }
+
 bool ContinuousQueryCache::isActive() const
     {
     NamedCache::Handle hCache = m_hCache;

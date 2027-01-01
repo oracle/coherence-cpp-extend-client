@@ -1683,6 +1683,11 @@ class COH_EXPORT ConverterCollections
                 virtual bool isActive() const;
 
                 /**
+                * {@inheritDoc}
+                */
+                virtual bool isReady() const;
+
+                /**
                 * Release local resources associated with this instance of
                 * NamedCache.
                 *

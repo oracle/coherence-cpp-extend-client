@@ -15,6 +15,10 @@
 #include "private/coherence/component/net/extend/protocol/cache/ListenerFilterRequest.hpp"
 #include "private/coherence/component/net/extend/protocol/cache/ListenerKeyRequest.hpp"
 
+#include "private/coherence/component/net/extend/protocol/cache/NamedCacheProtocol.hpp"
+#include "private/coherence/component/net/extend/protocol/cache/NamedCacheFactory.hpp"
+#include "private/coherence/component/net/extend/protocol/cache/ReadyRequest.hpp"
+
 #include <iostream>
 
 using namespace coherence::lang;
@@ -105,6 +109,38 @@ COH_CLOSE_NAMESPACE_ANON
 class RemoteNamedCacheTest : public CxxTest::TestSuite
     {
     public:
+
+    void testReadinessRejectsOlderProxyWithoutRequest()
+        {
+        using namespace coherence::component::net::extend::protocol::cache;
+        TS_ASSERT_EQUALS(NamedCacheProtocol::getInstance()->getCurrentVersion(), 11);
+        TS_ASSERT_EQUALS(NamedCacheProtocol::getInstance()->getSupportedVersion(), 2);
+        NamedCacheFactory::Handle hFactory = NamedCacheFactory::create();
+        hFactory->setVersion(10);
+        MockChannel::Handle hChannel = MockChannel::create();
+        hChannel->setStrict(true);
+        hChannel->getSerializer();
+        hChannel->setObjectReturn(TestStringSerializer::create());
+        hChannel->isOpen();
+        hChannel->setBoolReturn(true);
+        hChannel->getMessageFactory();
+        hChannel->setObjectReturn(hFactory);
+        hChannel->replay();
+        RemoteNamedCache::Handle hCache = RemoteNamedCache::create();
+        hCache->getBinaryCache()->setChannel(hChannel);
+        TS_ASSERT_THROWS(hCache->isReady(), UnsupportedOperationException::View);
+        hChannel->verify();
+        }
+
+    void testReadinessRequestType()
+        {
+        using namespace coherence::component::net::extend::protocol::cache;
+        NamedCacheFactory::Handle hFactory = NamedCacheFactory::create();
+        hFactory->setVersion(11);
+        ReadyRequest::View vRequest = cast<ReadyRequest::View>(hFactory->createMessage(61));
+        TS_ASSERT_EQUALS(vRequest->getTypeId(), 61);
+        TS_ASSERT_EQUALS(vRequest->getImplVersion(), 11);
+        }
 
     void testAddKeyListener()
         {
