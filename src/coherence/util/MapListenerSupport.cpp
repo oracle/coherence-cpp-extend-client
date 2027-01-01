@@ -926,6 +926,25 @@ MapListenerSupport::WrapperPrimingListener::WrapperPrimingListener(
     {
     }
 
+void MapListenerSupport::WrapperPrimingListener::onMapEvent(MapEvent::View vEvent)
+    {
+    switch (vEvent->getId())
+        {
+        case MapEvent::entry_inserted:
+            m_hListener->entryInserted(vEvent);
+            break;
+        case MapEvent::entry_updated:
+            m_hListener->entryUpdated(vEvent);
+            break;
+        case MapEvent::entry_deleted:
+            m_hListener->entryDeleted(vEvent);
+            break;
+        default:
+            COH_THROW_STREAM (IllegalArgumentException,
+                    "Unknown map event id: " << vEvent->getId());
+        }
+    }
+
 
 COH_CLOSE_NAMESPACE2
 

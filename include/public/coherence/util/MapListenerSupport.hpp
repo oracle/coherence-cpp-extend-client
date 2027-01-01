@@ -725,6 +725,12 @@ class COH_EXPORT MapListenerSupport
              */
             WrapperPrimingListener(MapListener::Handle hListener);
 
+            /**
+             * Forward accepted priming events without applying the priming
+             * listener check again to the wrapped listener.
+             */
+            virtual void onMapEvent(MapEvent::View vEvent);
+
         private:
             /**
              * Blocked copy constructor.

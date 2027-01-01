@@ -225,6 +225,8 @@ class InKeySetListenerTest : public CxxTest::TestSuite
             HashSet::Handle hKeys = HashSet::create(); hKeys->add(vKey);
             InKeySetFilter::View vFilter = InKeySetFilter::create((Filter::View) NULL, hKeys);
             KeySetEventCollector::Handle hEvents = KeySetEventCollector::create();
+            KeySetEventCollector::Handle hOrdinary = KeySetEventCollector::create();
+            hCache->addKeyListener(hOrdinary, vKey, false);
             MapListener::Handle hPriming = MapListenerSupport::WrapperPrimingListener::create(hEvents);
             for (int32_t i = 0; i < 2; ++i)
                 {
@@ -235,9 +237,12 @@ class InKeySetListenerTest : public CxxTest::TestSuite
                 TS_ASSERT(Object::equals(vEvent->getNewValue(), String::create("initial")));
                 TS_ASSERT(vFilter->getKeys()->contains(vKey));
                 }
+            hOrdinary->expectEmpty();
             hCache->removeFilterListener(hPriming, vFilter);
             hCache->put(vKey, String::create("removed"));
+            hOrdinary->expect(2, vKey, String::create("initial"), String::create("removed"));
             hEvents->expectEmpty();
+            hCache->removeKeyListener(hOrdinary, vKey);
             TS_ASSERT_THROWS(hCache->addFilterListener(hPriming,
                     AlwaysFilter::getInstance(), true), UnsupportedOperationException::View);
             CacheFactory::destroyCache(hCache);
