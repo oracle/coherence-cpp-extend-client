@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2000, 2024, Oracle and/or its affiliates.
+ * Copyright (c) 2000, 2027, Oracle and/or its affiliates.
  *
  * Licensed under the Universal Permissive License v 1.0 as shown at
  * https://oss.oracle.com/licenses/upl.
@@ -7,10 +7,12 @@
 #include "private/coherence/component/util/SafeNamedCache.hpp"
 
 #include "coherence/net/CacheFactory.hpp"
+#include "coherence/util/HashSet.hpp"
 #include "coherence/util/Iterator.hpp"
 #include "coherence/util/LinkedList.hpp"
 #include "coherence/util/List.hpp"
 #include "coherence/util/MapTriggerListener.hpp"
+#include "coherence/util/filter/InKeySetFilter.hpp"
 
 #include "private/coherence/util/logging/Logger.hpp"
 
@@ -18,6 +20,7 @@ COH_OPEN_NAMESPACE3(coherence,component,util)
 
 using coherence::net::CacheFactory;
 using coherence::security::auth::Subject;
+using coherence::util::HashSet;
 using coherence::util::Iterator;
 using coherence::util::LinkedList;
 using coherence::util::List;
@@ -25,6 +28,7 @@ using coherence::util::Map;
 using coherence::util::MapTriggerListener;
 using coherence::util::Set;
 using coherence::util::logging::Logger;
+using coherence::util::filter::InKeySetFilter;
 
 
 // ----- constructors/destructor  -------------------------------------------
@@ -420,6 +424,47 @@ void SafeNamedCache::addFilterListener(MapListener::Handle hListener,
         {
         getRunningNamedCache()->addFilterListener(hListener, vFilter, fLite);
         }
+    else if (hListener != NULL && instanceof<InKeySetFilter::View>(vFilter))
+        {
+        // All remote registrations use this SafeNamedCache as their callback.
+        // Track key-set listeners by key here as well, so removing one set
+        // cannot unsubscribe another set or an individual key listener.
+        MapListenerSupport::Handle hSupport = getListenerSupport();
+        HashSet::Handle hRemoteKeys = HashSet::create();
+        COH_SYNCHRONIZED (hSupport)
+            {
+            for (Iterator::Handle hIter = cast<InKeySetFilter::View>(vFilter)->getKeys()->iterator();
+                    hIter->hasNext();)
+                {
+                Object::View vKey = hIter->next();
+                bool fNew = hSupport->isEmpty(vKey) ||
+                        (!fLite && !hSupport->containsStandardListeners(vKey));
+                hSupport->addListener(hListener, vKey, fLite);
+                if (fNew)
+                    {
+                    hRemoteKeys->add(vKey);
+                    }
+                }
+            }
+        if (!hRemoteKeys->isEmpty())
+            {
+            try
+                {
+                addFilterListener(this, InKeySetFilter::create((Filter::View) NULL, hRemoteKeys), fLite);
+                }
+            catch (Exception::View e)
+                {
+                COH_SYNCHRONIZED (hSupport)
+                    {
+                    for (Iterator::Handle hIter = hRemoteKeys->iterator(); hIter->hasNext();)
+                        {
+                        hSupport->removeListener(hListener, cast<Object::View>(hIter->next()));
+                        }
+                    }
+                COH_THROW (e);
+                }
+            }
+        }
     else if (hListener != NULL)
         {
         bool fWasEmpty = false;
@@ -470,6 +515,28 @@ void SafeNamedCache::removeFilterListener(MapListener::Handle hListener,
                 COH_THROW (e);
                 }
             // NamedCache has been invalidated
+            }
+        }
+    else if (hListener != NULL && instanceof<InKeySetFilter::View>(vFilter))
+        {
+        MapListenerSupport::Handle hSupport = getListenerSupport();
+        HashSet::Handle hRemoteKeys = HashSet::create();
+        COH_SYNCHRONIZED (hSupport)
+            {
+            for (Iterator::Handle hIter = cast<InKeySetFilter::View>(vFilter)->getKeys()->iterator();
+                    hIter->hasNext();)
+                {
+                Object::View vKey = hIter->next();
+                hSupport->removeListener(hListener, vKey);
+                if (hSupport->isEmpty(vKey))
+                    {
+                    hRemoteKeys->add(vKey);
+                    }
+                }
+            }
+        if (!hRemoteKeys->isEmpty())
+            {
+            removeFilterListener(this, InKeySetFilter::create((Filter::View) NULL, hRemoteKeys));
             }
         }
     else if (hListener != NULL)
