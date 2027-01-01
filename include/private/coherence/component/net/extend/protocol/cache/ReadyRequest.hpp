@@ -33,7 +33,9 @@ class COH_EXPORT ReadyRequest
         /**
         * Create a new ReadyRequest instance.
         */
-        ReadyRequest();
+        ReadyRequest()
+            {
+            }
 
     private:
         /**
@@ -48,7 +50,10 @@ class COH_EXPORT ReadyRequest
         /**
         * {@inheritDoc}
         */
-        virtual int32_t getTypeId() const;
+        virtual int32_t getTypeId() const
+            {
+            return type_id;
+            }
 
 
     // ----- internal methods -----------------------------------------------
@@ -57,7 +62,10 @@ class COH_EXPORT ReadyRequest
         /**
         * {@inheritDoc}
         */
-        virtual void onRun(AbstractPofResponse::Handle hResponse);
+        virtual void onRun(AbstractPofResponse::Handle /*hResponse*/)
+            {
+            // Executed only by the server.
+            }
 
 
     // ----- constants ------------------------------------------------------

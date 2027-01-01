@@ -189,6 +189,7 @@
       <isset property="env.os.windows"/>
       <then>
         <exec executable="${build.bin.dir}/${test.name}" failonerror="true">
+          <env key="CoherenceTestServerVersion" value="${build.version_maven}"/>
           <!-- environment variables on Windows are case sensitive! -->
           <env key="PATH" path="${product.lib.dir};${env.PATH}"/>
           <env key="Path" path="${product.lib.dir};${env.Path}"/>
@@ -210,6 +211,7 @@
       </then>
       <else>
         <exec executable="${build.bin.dir}/${test.name}" failonerror="true">
+          <env key="CoherenceTestServerVersion" value="${build.version_maven}"/>
           <env key="DYLD_LIBRARY_PATH" path="${product.lib.dir}:${env.DYLD_LIBRARY_PATH}"/>
           <env key="LD_LIBRARY_PATH" path="${product.lib.dir}:${env.LD_LIBRARY_PATH}"/>
           <env key="CoherenceCluster" value="${cluster.name}"/>

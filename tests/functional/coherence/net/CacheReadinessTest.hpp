@@ -107,6 +107,11 @@ class CacheReadinessTest : public CxxTest::TestSuite
             // The client advertises 11; 14.1.1.0.x negotiates 10. All other
             // regular CI release lines support readiness and negotiate 11.
             TS_ASSERT(nVersion == 10 || nVersion == 11);
+            String::View vsServer = System::getProperty("coherence.test.server.version");
+            if (vsServer != NULL)
+                {
+                TS_ASSERT_EQUALS(nVersion, vsServer->startsWith("14.1.1") ? 10 : 11);
+                }
             return nVersion >= 11;
             }
 
