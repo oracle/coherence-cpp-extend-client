@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import signal
 import socket
 import subprocess
 import sys
@@ -124,12 +125,22 @@ def running(command, log):
                 server.wait()
 
 
+def exit_status(result):
+    status = f"exit status {result.returncode}"
+    if result.returncode < 0 and os.name != "nt":
+        try:
+            status += f" ({signal.Signals(-result.returncode).name})"
+        except ValueError:
+            pass
+    return status
+
+
 def probe(client, mode):
     binary = client.with_name("tls-probe" + client.suffix)
     result = subprocess.run([binary, mode, "client.xml"], stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT, universal_newlines=True, timeout=30)
     if result.returncode:
-        raise RuntimeError(f"TLS {mode} failed\n{result.stdout}")
+        raise RuntimeError(f"TLS {mode} failed with {exit_status(result)}\n{result.stdout}")
     return result.stdout
 
 
@@ -166,7 +177,7 @@ def test_timeout(client):
         result = subprocess.run([client, "client.xml"], stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, universal_newlines=True, timeout=10)
         if result.returncode != 1 or "TLS handshake timeout" not in result.stdout:
-            raise RuntimeError(f"Missing handshake timeout\n{result.stdout}")
+            raise RuntimeError(f"Missing handshake timeout with {exit_status(result)}\n{result.stdout}")
         print("PASS stalled handshake timed out", flush=True)
 
 
@@ -206,15 +217,15 @@ def test_java(client, java, classpath, mutual, legacy=False):
                     with open("java.log", "rb") as trace:
                         trace.seek(offset)
                         if server_error not in trace.read():
-                            raise RuntimeError(f"Missing server rejection for {label}")
+                            raise RuntimeError(f"Missing server rejection for {label} with {exit_status(result)}\n{output}")
                 if result.returncode != 1 or not re.search(expected, output, re.I):
-                    raise RuntimeError(f"{label} did not reject as expected\n{output}")
+                    raise RuntimeError(f"{label} did not reject as expected with {exit_status(result)}\n{output}")
                 print(f"PASS rejected {label}", flush=True)
                 return
             negotiated = "TLSv1.2" if legacy else f"TLSv1.3 group={GROUP}"
             if (result.returncode or "cache put, get and remove passed" not in output
                     or f"Extend TLS verified {negotiated}" not in output):
-                raise RuntimeError(f"{label} failed\n{output}")
+                raise RuntimeError(f"{label} failed with {exit_status(result)}\n{output}")
             print(f"PASS {label} {negotiated} put/get/remove", flush=True)
 
         if legacy:
@@ -230,6 +241,9 @@ def test_java(client, java, classpath, mutual, legacy=False):
             attempt(label, endpoint=endpoint, discovery=discovery,
                     host="localhost" if discovery else HOST,
                     identity="client" if mutual else None)
+            if discovery:
+                probe(client, "discovery-shutdown")
+                print(f"PASS {label} discovery threads joined after cache operations", flush=True)
             output = probe(client, "reconnect")
             if (output.count(f"Extend TLS verified TLSv1.3 group={GROUP}") < 2
                     or "Reconnected cache put, get and remove passed" not in output):
@@ -242,6 +256,12 @@ def test_java(client, java, classpath, mutual, legacy=False):
             else:
                 attempt(label + " wrong host", "hostname mismatch", endpoint=endpoint,
                         discovery=discovery, host="wrong.example")
+            if discovery:
+                output = probe(client, "discovery-rejected")
+                expected = "ConnectionException" if mutual else "hostname mismatch"
+                if not re.search(expected, output, re.I):
+                    raise RuntimeError(f"Missing discovery rejection\n{output}")
+                print(f"PASS {label} discovery threads joined after rejection", flush=True)
         share = r'"server_share":\s*\{\s*"named group":\s*' + GROUP + r'\b'
         if not re.search(share, Path("java.log").read_text(errors="replace"), re.I):
             raise RuntimeError(f"Missing {GROUP} key share in Java ServerHello")
