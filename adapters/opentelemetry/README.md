@@ -82,6 +82,8 @@ isolation, and disabling the adapter while spans are active.
 The existing native Ant/CxxTest and TLS matrices remain in place. The TLS workflow
 also builds the adapter using a staged public SDK and runs `trace-probe` against
 two separate Java members: a storage-disabled Extend proxy and a storage member.
+Both members must complete a storage operation before client testing begins;
+a listening proxy alone does not establish fixture readiness.
 Each of the six exact CE versions is tested with tracing enabled and disabled,
 direct and NameService-discovered endpoints, and plaintext, TLS and mTLS.
 

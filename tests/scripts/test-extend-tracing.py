@@ -31,7 +31,8 @@ def compile_exporter(java_home, fixture, servers):
     coherence = sorted(servers.glob("*/coherence.jar"))[0]
     subprocess.run([str(java_home / "bin/javac"), "--release", "17", "-cp", os.pathsep.join((str(fixture / "jars/*"), str(coherence))),
                     "-d", str(classes), str(ROOT / "tests/tracing/FileSpanExporterProvider.java"),
-                    str(ROOT / "tests/tracing/TraceTestProcessor.java")], check=True)
+                    str(ROOT / "tests/tracing/TraceTestProcessor.java"),
+                    str(ROOT / "tests/tracing/TracingTestServer.java")], check=True)
     service = classes / "META-INF/services/io.opentelemetry.sdk.autoconfigure.spi.traces.ConfigurableSpanExporterProvider"
     service.parent.mkdir(parents=True, exist_ok=True)
     service.write_text("tracing.FileSpanExporterProvider\n")
@@ -108,16 +109,21 @@ def verify(cpp, proxy_path, storage_path, propagated):
             "propagation": propagated}
 
 
-def wait_proxy(server, endpoint):
+def wait_cluster(server, storage, endpoint):
     for _ in range(90):
-        if server.poll() is not None:
-            raise RuntimeError("Java proxy exited; inspect proxy.log")
+        if server.poll() is not None or storage.poll() is not None:
+            raise RuntimeError("Java fixture exited; inspect proxy.log and storage.log")
+        # A listening proxy can precede storage joining the service. Require
+        # both members to complete a real storage operation before testing.
+        if not all(Path(name).exists() for name in ("proxy.ready", "storage.ready")):
+            time.sleep(1)
+            continue
         try:
             with socket.create_connection(("127.0.0.1", endpoint), timeout=1):
                 return
         except OSError:
             time.sleep(1)
-    raise RuntimeError("Java proxy startup timed out")
+    raise RuntimeError("Java fixture readiness timed out")
 
 
 def test_release(args, release):
@@ -148,7 +154,7 @@ def test_release(args, release):
         tree.write("server.xml")
         config = str(Path("server.xml").resolve().as_uri())
         # Remove previous exporter files before the run, retaining logs after failures.
-        for name in ("proxy.jsonl", "storage.jsonl"):
+        for name in ("proxy.jsonl", "storage.jsonl", "proxy.ready", "storage.ready"):
             if Path(name).exists():
                 Path(name).unlink()
         common = [java, "-cp", cp, "-Dcoherence.cluster=cpp-tls", "-Djava.net.preferIPv4Stack=true",
@@ -164,11 +170,11 @@ def test_release(args, release):
         with ExitStack() as stack:
             storage = stack.enter_context(tls.running(common + ["-Dcoherence.distributed.localstorage=true",
                 "-Dtest.proxy.enabled=false", "-Dotel.service.name=storage", "-Dtest.traces=storage.jsonl",
-                "com.tangosol.net.DefaultCacheServer"], "storage.log"))
+                "-Dtest.ready=storage.ready", "tracing.TracingTestServer"], "storage.log"))
             server = stack.enter_context(tls.running(common + ["-Dcoherence.distributed.localstorage=false",
                 "-Dtest.proxy.enabled=true", "-Dotel.service.name=proxy", "-Dtest.traces=proxy.jsonl",
-                "com.tangosol.net.DefaultCacheServer"], "proxy.log"))
-            wait_proxy(server, proxy)
+                "-Dtest.ready=proxy.ready", "tracing.TracingTestServer"], "proxy.log"))
+            wait_cluster(server, storage, proxy)
             for discovery in (False, True):
                 tls.configure(cluster if discovery else proxy, discovery=discovery,
                               identity="client" if mode == "mtls" else None,
