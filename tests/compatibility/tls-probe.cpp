@@ -19,6 +19,7 @@ using coherence::component::util::SafeCacheService;
 using coherence::net::CacheFactory;
 using coherence::net::InetSocketAddress;
 using coherence::net::Socket;
+using coherence::net::messaging::ConnectionEvent;
 using coherence::run::xml::XmlElement;
 
 // Exercise client signatures independently of the signature algorithms
@@ -56,8 +57,21 @@ static void testReconnect(XmlElement::Handle xml)
     // the underlying connection, including discovery and verification.
     auto service = cast<SafeCacheService::Handle>(cache->getCacheService());
     auto remote = cast<RemoteService::Handle>(service->ensureRunningCacheService());
-    remote->getInitiator()->ensureConnection()->close();
+    auto original = remote->getInitiator()->ensureConnection();
+    original->close();
     COH_ENSURE(value->equals(cache->get(key)));
+    auto replacement = remote->getInitiator()->ensureConnection();
+    COH_ENSURE(original != replacement);
+
+    // Connection events run asynchronously. Deliver stale notifications
+    // after the new channel is open to cover the race deterministically.
+    remote->connectionClosed(ConnectionEvent::create(original,
+            ConnectionEvent::connection_closed));
+    COH_ENSURE(cache->isActive());
+    remote->connectionError(ConnectionEvent::create(original,
+            ConnectionEvent::connection_error));
+    COH_ENSURE(cache->isActive());
+    COH_ENSURE(remote->getInitiator()->ensureConnection() == replacement);
     COH_ENSURE(value->equals(cache->remove(key)));
     COH_ENSURE(!cache->containsKey(key));
     CacheFactory::shutdown();

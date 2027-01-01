@@ -128,9 +128,11 @@ class COH_EXPORT RemoteCacheService
                 String::View vsName);
 
         /**
-        * Releases all the caches fetched from the store and then clears the store.
+        * Release the caches if the event belongs to the current connection.
+        *
+        * @param vEvt  the connection close or error notification
         */
-        virtual void releaseCaches();
+        virtual void releaseCaches(ConnectionEvent::View vEvt);
 
         /**
         * Release the given RemoteNamedCache.
