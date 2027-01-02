@@ -60,3 +60,18 @@ also cover sparse errors, TopicFull, Retry and malformed indexes.
 Two additional plaintext scenarios with independent Java witnesses withhold
 a three-value publish reply or drop its cumulative commit reply. The relay
 counts exactly one offer and one commit in each scenario.
+
+Timed single and batch receives start before the independent Java publisher
+sends any data. An explicit heartbeat must complete while the first receive
+is pending. With the first delivery held and no further application calls,
+Java checks two advances of the same subscriber's storage heartbeat timestamp.
+The group must still have its uncommitted message. Java publishes a second
+message for the bounded batch wait and verifies both commits. An empty wait
+must fail with a receive timeout. These assertions run on both connection
+paths in plaintext, TLS and mTLS.
+
+A separate plaintext relay holds a receive reply through its deadline, then
+drops an automatic heartbeat reply on the replacement subscriber. The client
+must reopen after each failure and commit the original position exactly once.
+The relay checks the publication and commit counts. The witness checks the
+durable result.

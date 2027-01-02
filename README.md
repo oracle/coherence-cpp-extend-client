@@ -140,6 +140,8 @@ single-channel publishers through
 [`coherence::net::topic::TopicService`](include/public/coherence/net/topic/TopicService.hpp).
 Publishing, receiving, explicit commits, ownership queries and heartbeats
 return operation handles with timed waits and optional callbacks.
+[Timed receives and automatic heartbeats](examples/topics/README.md#timed-receives-and-automatic-heartbeats)
+let applications wait for data with a deadline and renew ownership during long processing.
 [Batch publishing and receiving](examples/topics/README.md#bounded-batches)
 support up to 256 items in one request. Publish results retain the outcome
 for each input, including partial acceptance when a page fills.

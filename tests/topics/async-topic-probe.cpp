@@ -224,6 +224,109 @@ static void batches(TopicService::Handle service, String::View route)
     std::cout << "BATCH_VERIFIED" << std::endl;
     }
 
+static void expectTimeout(Operation::Handle op)
+    {
+    COH_ENSURE(op->await(10000));
+    COH_ENSURE(op->getState() == Operation::failed && !op->isOutcomeUnknown());
+    COH_ENSURE(instanceof<coherence::net::RequestTimeoutException::View>(op->getError()));
+    try { op->get(); }
+    catch (coherence::net::RequestTimeoutException::View) { return; }
+    COH_THROW (IllegalStateException::create("Expected a receive timeout"));
+    }
+
+static void waitForFile(const std::string& path)
+    {
+    for (int i = 0; i < 300; ++i)
+        {
+        if (std::ifstream(path).good())
+            return;
+        Thread::sleep(50);
+        }
+    COH_THROW (IllegalStateException::create(COH_TO_STRING("Missing marker " << path.c_str())));
+    }
+
+static void timedReceives(TopicService::Handle service, String::View route)
+    {
+    auto topic = service->ensureTopic(COH_TO_STRING("async-wait-" << route));
+    auto sub = topic->createSubscriber("cpp");
+    assigned(sub);
+    refused([&]() { sub->receiveFor(0); });
+    refused([&]() { sub->receiveBatchFor(1, -1); });
+    refused([&]() { sub->receiveBatchFor(0, 1000); });
+    refused([&]() { sub->receiveFor(INT64_MAX); });
+    refused([&]() { sub->setHeartbeatInterval(-1); });
+    refused([&]() { sub->setHeartbeatInterval(INT64_MAX); });
+
+    std::string prefix = route;
+    auto watcher = Observer::create();
+    auto first = sub->receiveFor(20000, watcher);
+    COH_ENSURE(!first->await(100));
+    // Prove that an empty poll yields to a control request on its own lane.
+    sub->heartbeat()->get(5000);
+    COH_ENSURE(first->getState() == Operation::pending);
+    std::ofstream(prefix + ".polling").close();
+    auto row = cast<Element::View>(first->get(25000));
+    COH_ENSURE(row->getChannel() == 1 &&
+            cast<Integer64::View>(row->getValue())->getValue() == 9007199254741051LL);
+
+    // No further client operations until Java observes two idle renewals.
+    sub->setHeartbeatInterval(150);
+    std::ofstream(prefix + ".idle").close();
+    waitForFile(prefix + ".renewed");
+    sub->setHeartbeatInterval(0);
+    confirm(sub, row);
+
+    auto second = sub->receiveBatchFor(3, 20000, watcher);
+    COH_ENSURE(!second->await(100));
+    std::ofstream(prefix + ".batching").close();
+    auto batch = cast<ReceiveBatch::View>(second->get(25000));
+    checkBatch(batch, 9007199254741052LL, 1);
+    confirm(sub, batch->getElement(0));
+    expectTimeout(sub->receiveFor(230, watcher));
+    watcher->waitFor(3);
+    topic->release();
+    refused([&]() { sub->setHeartbeatInterval(50); });
+    std::cout << "TIMED_RECEIVES_VERIFIED" << std::endl;
+    }
+
+static void timingFaults(XmlElement::View config)
+    {
+    auto service = TopicService::create(config);
+    auto topic = service->ensureTopic("async-timing-faults");
+    auto writer = topic->createPublisher(1);
+    auto pos = cast<Position::View>(writer->publish(Integer64::valueOf(9007199254741053LL))->get(20000));
+    waitForFile("fault.applied");
+    auto first = topic->createSubscriber("fault");
+    assigned(first);
+    auto watcher = Observer::create();
+    auto held = first->receiveBatchFor(2, 1500, watcher);
+    waitForFile("fault.held");
+    expectTimeout(held);
+    COH_ENSURE(first->isClosed() && !held->cancel());
+
+    auto second = topic->createSubscriber("fault");
+    assigned(second);
+    auto row = cast<Element::View>(second->receiveFor(15000)->get(20000));
+    COH_ENSURE(pos->equals(row->getPosition()));
+    second->setHeartbeatInterval(100);
+    for (int i = 0; i < 300 && !second->isClosed(); ++i)
+        Thread::sleep(50);
+    COH_ENSURE(second->isClosed());
+    refused([&]() { second->commit(row)->get(20000); });
+
+    auto fresh = topic->createSubscriber("fault");
+    assigned(fresh);
+    auto replay = cast<Element::View>(fresh->receiveFor(15000)->get(20000));
+    COH_ENSURE(pos->equals(replay->getPosition()));
+    COH_ENSURE(cast<Integer64::View>(replay->getValue())->getValue() == 9007199254741053LL);
+    confirm(fresh, replay);
+    watcher->waitFor(1);
+    service->close();
+    COH_ENSURE(watcher->count == 1);
+    std::ofstream("fault.done").close();
+    std::cout << "TIMING_FAULTS_VERIFIED" << std::endl;
+    }
+
 static void exchange(XmlElement::Handle xml, String::View route)
     {
     System::loadLibrary(NULL);
@@ -278,6 +381,7 @@ static void exchange(XmlElement::Handle xml, String::View route)
     COH_ENSURE(!one->cancel() && !one->isOutcomeUnknown());
     observer->waitFor(2);
     batches(service, route);
+    timedReceives(service, route);
     auto closing = Observer::create(service);
     publisher->flush(closing)->get(20000);
     closing->waitFor(1);
@@ -449,7 +553,9 @@ int main(int argc, char** argv)
         COH_ENSURE(argc == 4);
         auto config = CacheFactory::loadXmlFile(String::create(argv[1]));
         std::string profile = argv[2];
-        if (profile == "batch-lost" || profile == "batch-fault")
+        if (profile == "timing")
+            timingFaults(config);
+        else if (profile == "batch-lost" || profile == "batch-fault")
             batchFaults(config, String::create(argv[3]), profile == "batch-lost");
         else if (profile == "lost")
             lostCommit(config);

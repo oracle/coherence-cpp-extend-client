@@ -10,6 +10,10 @@ import com.tangosol.internal.net.topic.SimplePublisherStatus;
 import com.tangosol.internal.net.topic.SimplePublishResult;
 import com.tangosol.internal.net.topic.SimpleReceiveResult;
 import com.tangosol.net.CacheFactory;
+import com.tangosol.net.NamedCache;
+import com.tangosol.net.PagedTopicService;
+import com.tangosol.internal.net.topic.impl.paged.PagedTopicCaches;
+import com.tangosol.internal.net.topic.impl.paged.model.SubscriberInfo;
 import com.tangosol.util.ExternalizableHelper;
 import com.tangosol.util.SparseArray;
 
@@ -75,6 +79,52 @@ public final class TopicPeer {
         }
     }
 
+    private static void await(String marker, long deadline) throws Exception {
+        while (!Files.exists(Path.of(marker))) {
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("Missing C++ marker " + marker);
+            }
+            Thread.sleep(25);
+        }
+    }
+
+    private static void verifyRenewals(NamedTopic<Long> topic, String route, long deadline) throws Exception {
+        await(route + ".polling", deadline);
+        try (Publisher<Long> publisher = topic.createPublisher(Publisher.OrderBy.id(1))) {
+            publisher.publish(9007199254741051L).get(10, TimeUnit.SECONDS);
+            await(route + ".idle", deadline);
+            // Observe the same subscription in storage, independently of
+            // the client timer, while the first message is uncommitted.
+            var service = (PagedTopicService) topic.getTopicService();
+            String name = PagedTopicCaches.Names.SUBSCRIBERS.cacheNameForTopicName(topic.getName());
+            NamedCache<SubscriberInfo.Key, SubscriberInfo> subscribers = service.ensureCache(
+                    name, TopicPeer.class.getClassLoader());
+            var keys = subscribers.keySet();
+            if (keys.size() != 1) {
+                throw new AssertionError("Expected one subscriber on " + topic.getName());
+            }
+            var key = keys.iterator().next();
+            var last = subscribers.get(key).getLastHeartbeat();
+            for (int n = 0; n < 2; ) {
+                if (System.nanoTime() >= deadline) {
+                    throw new AssertionError("Missing idle heartbeat on " + topic.getName());
+                }
+                Thread.sleep(50);
+                var current = subscribers.get(key).getLastHeartbeat();
+                if (current.isAfter(last)) {
+                    ++n;
+                    last = current;
+                }
+            }
+            if (topic.getRemainingMessages("cpp") != 1) {
+                throw new AssertionError("Heartbeat changed the durable position");
+            }
+            Files.writeString(Path.of(route + ".renewed"), "verified");
+            await(route + ".batching", deadline);
+            publisher.publish(9007199254741052L).get(10, TimeUnit.SECONDS);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         try {
             vectors();
@@ -119,15 +169,17 @@ public final class TopicPeer {
                         pub.publish(9007199254741001L + i).get(20, TimeUnit.SECONDS);
                     }
                 }
+                NamedTopic<Long> waiting = factory.ensureTopic("async-wait-" + route);
+                waiting.ensureSubscriberGroup("cpp");
                 Files.writeString(Path.of(route + ".ready"), "ready");
                 Path published = Path.of(route + ".positions");
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(220);
-                while (!Files.exists(published)) {
-                    if (System.nanoTime() >= deadline) {
-                        throw new AssertionError("C++ did not finish " + route);
-                    }
-                    Thread.sleep(100);
+                verifyRenewals(waiting, route, deadline);
+                await(published.toString(), deadline);
+                if (waiting.getRemainingMessages("cpp") != 0) {
+                    throw new AssertionError("Timed receives did not advance the group");
                 }
+                System.out.println("IDLE_RENEWALS_VERIFIED " + route);
                 var positions = Files.readAllLines(published);
                 if (input.getRemainingMessages("cpp") != 0 || output.getRemainingMessages("java") != 2
                         || positions.size() != 2) {

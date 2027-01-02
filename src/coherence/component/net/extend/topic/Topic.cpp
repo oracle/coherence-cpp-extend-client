@@ -400,13 +400,23 @@ std::vector<Delivery> Topic::Subscriber::receiveBatch(size32_t limit, Dispatch* 
     auto& assignment = session->receiver->assignment;
     auto req = request(session->channel, topic::receive);
     req->limit = limit;
-    if (dispatch)
-        dispatch->begin(false);
     assignment.beginReceive(limit);
     try
         {
+        if (dispatch)
+            dispatch->begin(false);
+        }
+    catch (...)
+        {
+        // A queued deadline or cancellation won before the send.
+        assignment.empty();
+        throw;
+        }
+    try
+        {
         auto pending = session->channel->send(cast<Request::Handle>(req));
-        auto response = cast<TopicResponse::View>(pending->waitForResponse(15000));
+        auto response = cast<TopicResponse::View>(pending->waitForResponse(
+                dispatch ? dispatch->responseTimeout() : 15000));
         auto batch = cast<SimpleReceiveResult::View>(response->getResult());
         if (batch->elements->isEmpty())
             {

@@ -11,8 +11,9 @@
 COH_OPEN_NAMESPACE3(coherence,net,topic)
 
 /**
-* One local completion. Waiting is optional. A timeout only stops this
-* wait. Dropping the handle neither cancels the call nor commits a message.
+* One local completion. A timeout on await() or get() stops only that wait.
+* A receiveFor() or receiveBatchFor() deadline fails the operation itself.
+* Dropping the handle neither cancels the call nor commits a message.
 */
 class COH_EXPORT Operation : public interface_spec<Operation>
     {
@@ -42,8 +43,9 @@ class COH_EXPORT Operation : public interface_spec<Operation>
 
         /**
         * Complete locally as cancelled if still pending. Returns true only
-        * for the winning cancellation. Once a send has begun, cancellation
-        * also retires that publisher or subscriber. Reopen explicitly.
+        * for the winning cancellation. Cancellation during a dispatched
+        * request retires the owner. Between confirmed empty polls there
+        * is no outstanding receive and cancellation leaves the owner open.
         */
         virtual bool cancel() = 0;
     };

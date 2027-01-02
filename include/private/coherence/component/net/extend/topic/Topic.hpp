@@ -53,6 +53,7 @@ enum class CommitStatus
 struct Dispatch
     {
     virtual void begin(bool mutation) = 0;
+    virtual int64_t responseTimeout() const { return 15000; }
     protected:
         ~Dispatch() = default;
     };

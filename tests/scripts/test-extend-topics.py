@@ -77,7 +77,8 @@ def test_release(args, release):
         tree.write("server.xml")
         config = str(Path("server.xml").resolve().as_uri())
 
-        for pattern in ("*.ready", "*.positions", "*.verified", "fault.*"):
+        for pattern in ("*.ready", "*.positions", "*.verified", "fault.*",
+                        "*.polling", "*.idle", "*.renewed", "*.batching"):
             for marker in Path(".").glob(pattern):
                 marker.unlink()
         common = [java, "-cp", cp, "-Dcoherence.cluster=cpp-tls", "-Djava.net.preferIPv4Stack=true",
@@ -139,11 +140,13 @@ def test_release(args, release):
                     wait_peer(peer, route + ".verified")
                 if storage.poll() is not None or server.poll() is not None:
                     raise RuntimeError("Fixture exited before verification")
-                evidence = dict(public_api=True, batches=capable, version=version, mode=mode,
+                evidence = dict(public_api=True, batches=capable, timed_receives=capable,
+                                idle_heartbeats=capable, version=version, mode=mode,
                                 route=route, profile=profile, positions=positions)
                 Path(route + ".json").write_text(json.dumps(evidence, indent=2) + "\n")
                 if capable:
                     print(f"BATCH_PASS {version} {mode} {route}", flush=True)
+                    print(f"TIMED_RECEIVE_HEARTBEAT_PASS {version} {mode} {route}", flush=True)
                 print(f"ASYNC_PASS {version} {mode} {route} {profile}", flush=True)
                 print(f"TOPIC_PASS {version} {mode} {route} {profile}", flush=True)
             if capable and peer.wait(timeout=30):
@@ -155,6 +158,7 @@ def test_release(args, release):
                     ("async-lost-commit", "lost", "ASYNC_COMMIT_LOSS_PASS"),
                     ("async-batch-faults", "batch-fault", "BATCH_FAULT_PASS"),
                     ("async-batch-lost-commit", "batch-lost", "BATCH_COMMIT_LOSS_PASS"),
+                    ("async-timing-faults", "timing", "TIMING_FAULT_PASS"),
                 )
                 for label, profile, marker in scenarios:
                     for path in Path(".").glob("fault.*"):
@@ -163,7 +167,7 @@ def test_release(args, release):
                     witness = start(label + "-witness", "-Dcoherence.distributed.localstorage=false",
                                     "-Dtest.proxy.enabled=false", "TopicFaultPeer", label)
                     wait_peer(witness, "fault.ready")
-                    with relay(proxy, lose_commit) as endpoint:
+                    with relay(proxy, lose_commit, timing=profile == "timing") as endpoint:
                         tls.configure(endpoint)
                         client_config = ET.parse("client.xml")
                         tcp = client_config.find(".//tcp-initiator")
@@ -202,7 +206,10 @@ def public_probe(client, source, profile, route):
     text = path.read_text(errors="replace")
     expected = {"capable": "ASYNC_ROUND_TRIP", "legacy": "ASYNC_LEGACY_CACHE_VERIFIED",
                 "fault": "ASYNC_FAULTS", "lost": "ASYNC_LOST_COMMIT",
+                "timing": "TIMING_FAULTS_VERIFIED",
                 "batch-fault": "BATCH_FAULTS", "batch-lost": "BATCH_LOST_COMMIT"}
+    if profile == "capable" and "TIMED_RECEIVES_VERIFIED" not in text:
+        raise RuntimeError(f"Timed receive {route} exit {result.returncode}\n{text[-4000:]}")
     if profile == "capable" and "BATCH_VERIFIED" not in text:
         raise RuntimeError(f"Public batch {route} exit {result.returncode}\n{text[-4000:]}")
     if result.returncode or expected[profile] not in text:

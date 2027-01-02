@@ -1,7 +1,7 @@
 # Asynchronous Extend Topics
 
 The [example](topic-example.cpp) opens a named group, publishes on channel 0,
-polls one message and commits the original delivery. Use a fresh test topic
+waits up to ten seconds for a message and commits the original delivery. Use a fresh test topic
 on a proxy with POF and paged Topics enabled. The [sample configuration](topics.xml)
 points at a local plaintext proxy on port 20000. To connect securely, use the
 [Extend TLS settings](../../README.md#tls-for-extend) in the same
@@ -58,21 +58,24 @@ errors inside the callback. A callback exception cannot change the result.
 | `publisher->publish(value)` | A confirmed `Position` with its channel |
 | `publisher->flush()` | NULL after earlier operations have settled. Inspect each earlier result separately. |
 | `subscriber->receive()` | One `Element`, or NULL for a confirmed empty poll |
+| `subscriber->receiveFor(ms)` | One `Element` before the deadline |
+| `subscriber->receiveBatchFor(limit, ms)` | A non-empty `ReceiveBatch` of at most `limit` messages |
 | `subscriber->commit(element)` | A `CommitResult`, including the server status and any error |
 | `subscriber->owns(channel)` | A `Boolean` snapshot of the current assignment |
 | `subscriber->heartbeat()` | NULL after acknowledgement |
 
 Use a non-null POF value and keep it unchanged until publication completes.
-Publishers use one explicit channel. Calls on the same publisher or subscriber
-run in order. Two workers can execute independent owners concurrently.
+Publishers use one explicit channel. Each publisher sends in order, and each
+subscriber takes receives in order. Two workers can execute independent
+owners concurrently. A dedicated timer enforces receive deadlines.
 A service admits at most 256 operations by default, counting pending callback
 notifications. Supply a smaller or larger positive capacity when creating it.
 A closed owner or full queue rejects submission synchronously.
 
 Create the durable subscriber group **before publishing**. Process each
 element before committing it. This profile allows one outstanding poll result per
-subscriber. Commit is cumulative within its channel. Heartbeat explicitly
-during long idle periods. After loss or reassignment, close and reopen the
+subscriber. Commit is cumulative within its channel. During long idle periods,
+use explicit or scheduled heartbeats. After loss or reassignment, close and reopen the
 subscriber to obtain a fresh delivery. The same channel number does not make
 an earlier receipt valid again. Compare positions only within a topic.
 
@@ -132,13 +135,52 @@ successfully processing its entire prefix. Settle all outstanding channels
 before another single or batch poll. To abandon outstanding messages, close
 and reopen the subscriber. Old elements cannot be committed by a new owner.
 
+## Timed receives and automatic heartbeats
+
+```cpp
+subscriber->setHeartbeatInterval(30000);
+auto operation = subscriber->receiveBatchFor(16, 5000);
+auto batch = cast<ReceiveBatch::View>(operation->get());
+// Process and commit the original elements as in the batch example.
+subscriber->setHeartbeatInterval(0);
+```
+
+Use `receiveFor(ms)` for one element or `receiveBatchFor(limit, ms)` for the
+first available non-empty batch. Supply a duration of 1 through `INT32_MAX`
+milliseconds. One monotonic deadline covers queueing, polls, backoff and
+decoding. Each confirmed empty reply releases the worker for at least 50 ms
+before another poll. Heartbeats, ownership queries and commits can proceed
+in that gap. Other receives keep their order. A timed call uses one queue
+slot until completion and never retries a transport failure.
+
+Expiry fails the operation with `RequestTimeoutException`. Check
+`isClosed()` before continuing. Expiry or cancellation in the queue or between
+confirmed empty polls leaves the subscriber usable. If a poll is outstanding
+or its delivery is still decoding, the subscriber closes. Reopen explicitly
+to obtain any uncommitted deliveries. Use `receive()` or `receiveBatch(limit)`
+for a single poll that can return empty.
+
+Automatic heartbeats are off by default. Set a positive interval in milliseconds
+(up to `INT32_MAX`) well below the server's subscriber timeout. The server
+does not advertise the timeout to this client. The first heartbeat runs after
+one interval. The next interval starts after acknowledgement. Setting zero
+stops new renewals, and an already started request can finish. You can still
+call `heartbeat()` explicitly.
+
+Scheduled renewals share the service workers and serialize with operations
+on this subscriber. A busy worker pool or a long in-flight request can delay
+them. Renewals never commit messages or restore a revoked assignment. A
+failed automatic heartbeat closes the subscriber and fails queued operations.
+Close idle subscribers to let other group members take their channels.
+
 ## Timeouts, cancellation and recovery
 
 - `await(ms)` returns false on timeout. `get(ms)` throws
   `RequestTimeoutException` on a wait timeout. Zero waits indefinitely.
   Either way, a wait timeout leaves the operation running.
 - `cancel()` wins at most once. A queued cancellation sends nothing.
-  Cancellation after dispatch retires that owner and cancels its queued work.
+  Cancellation during an outstanding request retires that owner and cancels
+  its queued work.
   Dropping the operation handle does not cancel it.
 - A failed or cancelled publish or commit with `isOutcomeUnknown()` may
   already have affected storage. The client does not replay it. Check durable
