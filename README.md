@@ -288,6 +288,26 @@ requires ML-DSA-44, ML-DSA-65 and ML-DSA-87 client signatures. Java mTLS uses RS
 certificates. Check the deployed peer's signature support separately from
 its key exchange support.
 
+## Distributed tracing for Extend
+
+Tracing is optional and defaults to no-op. The core SDK does not depend on
+OpenTelemetry. The separate [OpenTelemetry adapter](adapters/opentelemetry/README.md)
+uses your application's provider, sampling policy and exporters; install it
+before using caches and run cache operations within application spans.
+
+The client negotiates NamedCache protocol 12 and CacheService protocol 2.
+Tracing can cross the Java proxy into storage members on CE 15.1.1.0.x,
+26.1.0.0.x, 26.10.x and 27.01-SNAPSHOT when Java tracing is configured.
+CE 14.1.1.0.x and 14.1.2.0.x retain ordinary cache compatibility without trace
+propagation. See the [Java tracing configuration guide](https://docs.oracle.com/en/middleware/standalone/coherence/26.1.0/develop-applications/debugging-coherence.html).
+
+Request, post, receive and asynchronous listener spans preserve caller/event
+context across worker threads and restore prior scopes. W3C trace context is
+propagated over direct or discovered endpoints, including TLS/mTLS; cache keys,
+values and baggage are not added to traces. Timeouts are local observations and
+do not establish cancellation of remote mutations. See the adapter guide for
+build instructions, lifecycle requirements and the six-version CI assertions.
+
 # <a name="cli-hello"></a>CLI Hello Coherence Example
 
 The following example illustrates starting a **storage enabled** Coherence Server,

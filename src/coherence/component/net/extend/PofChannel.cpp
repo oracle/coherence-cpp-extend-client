@@ -37,7 +37,22 @@
 
 #include "private/coherence/util/logging/Logger.hpp"
 
+#include "private/coherence/component/net/extend/TracingCodec.hpp"
+#include "private/coherence/util/TraceScope.hpp"
+
 COH_OPEN_NAMESPACE4(coherence,component,net,extend)
+
+namespace
+    {
+    std::string traceOperation(Message::View message, const char* stage)
+        {
+        std::string name = message == NULL ? "Unknown" : Class::getClassName(message)->getCString();
+        size_t separator = name.find_last_of(":.");
+        if (separator != std::string::npos) name.erase(0, separator + 1);
+        return "coherence.extend." + name + "." + stage;
+        }
+    }
+
 
 using coherence::component::net::extend::AbstractPofRequest;
 using coherence::component::net::extend::PofConnection;
@@ -448,6 +463,10 @@ void PofChannel::openInternal()
 void PofChannel::receive(Message::Handle hMessage)
     {
     COH_ENSURE_PARAM(hMessage);
+    AbstractPofMessage::Handle traceMessage = cast<AbstractPofMessage::Handle>(hMessage, false);
+    coherence::util::TraceScope trace(traceOperation(hMessage, "receive"),
+            traceMessage == NULL ? coherence::util::tracing::TraceContext() : traceMessage->getTraceContext(),
+            true, TracingCodec::property(getMessageFactory(), hMessage->getTypeId()) >= 0);
 
     try
         {
@@ -505,6 +524,7 @@ void PofChannel::receive(Message::Handle hMessage)
                     execute(hResponse);
                     if (hResponse->isFailure())
                         {
+                        trace.failed();
                         // cancel the Status
                         Object::Holder oResult = hResponse->getResult();
                         if (instanceof<Exception::Holder>(oResult))
@@ -524,6 +544,7 @@ void PofChannel::receive(Message::Handle hMessage)
                     }
                 catch (Exception::View e)
                     {
+                    trace.failed();
                     hStatus->cancel(e);
                     }
                 }
@@ -544,6 +565,7 @@ void PofChannel::receive(Message::Handle hMessage)
                     }
                 catch (Exception::View e)
                     {
+                    trace.failed();
                     hResponse = hRequest->ensureResponse();
                     COH_ENSURE(hResponse != NULL);
                     Exception::View ve = e;
@@ -577,6 +599,7 @@ void PofChannel::receive(Message::Handle hMessage)
         }
     catch (Exception::View e)
         {
+        trace.failed();
         PofConnection::Handle hConnection = cast<PofConnection::Handle>(getConnection());
         Exception::View       ve          = e;
 
@@ -855,6 +878,9 @@ Object::Holder PofChannel::request(Request::Handle hRequest)
 
 Object::Holder PofChannel::request(Request::Handle hRequest, int64_t cMillis)
     {
+    coherence::util::TraceScope trace(traceOperation(hRequest, "request"),
+            coherence::util::tracing::TraceContext(), false,
+            hRequest != NULL && TracingCodec::property(getMessageFactory(), hRequest->getTypeId()) >= 0);
     Peer::Handle hManager = ensureConnectionManager();
     COH_ENSURE(hManager->getThread() != Thread::currentThread());
 
@@ -1051,6 +1077,11 @@ int64_t PofChannel::getRequestId()
 
 void PofChannel::post(Message::Handle hMessage)
     {
+    coherence::util::TraceScope trace(traceOperation(hMessage, "post"),
+            coherence::util::tracing::TraceContext(), false,
+            TracingCodec::property(getMessageFactory(), hMessage->getTypeId()) >= 0);
+    AbstractPofMessage::Handle traceMessage = cast<AbstractPofMessage::Handle>(hMessage, false);
+    if (traceMessage != NULL) traceMessage->setTraceContext(trace.context());
     struct PostFinally
         {
         PostFinally(PofChannel::Handle hChannel)

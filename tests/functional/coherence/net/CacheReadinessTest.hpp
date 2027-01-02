@@ -104,13 +104,15 @@ class CacheReadinessTest : public CxxTest::TestSuite
             RemoteNamedCache::View vRemote = cast<RemoteNamedCache::View>(
                     cast<SafeNamedCache::View>(hCache)->getNamedCache());
             int32_t nVersion = vRemote->getChannel()->getMessageFactory()->getVersion();
-            // The client advertises 11; 14.1.1.0.x negotiates 10. All other
-            // regular CI release lines support readiness and negotiate 11.
-            TS_ASSERT(nVersion == 10 || nVersion == 11);
+            // Readiness starts at 11; tracing advances the client to 12.
+            // The two older server lines still negotiate their own maximum.
+            TS_ASSERT(nVersion == 10 || nVersion == 11 || nVersion == 12);
             String::View vsServer = System::getProperty("coherence.test.server.version");
             if (vsServer != NULL)
                 {
-                TS_ASSERT_EQUALS(nVersion, vsServer->startsWith("14.1.1") ? 10 : 11);
+                int32_t nExpected = vsServer->startsWith("14.1.1") ? 10
+                        : vsServer->startsWith("14.1.2") ? 11 : 12;
+                TS_ASSERT_EQUALS(nVersion, nExpected);
                 }
             return nVersion >= 11;
             }

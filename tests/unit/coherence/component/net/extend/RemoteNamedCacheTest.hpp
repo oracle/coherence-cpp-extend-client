@@ -113,7 +113,7 @@ class RemoteNamedCacheTest : public CxxTest::TestSuite
     void testReadinessRejectsOlderProxyWithoutRequest()
         {
         using namespace coherence::component::net::extend::protocol::cache;
-        TS_ASSERT_EQUALS(NamedCacheProtocol::getInstance()->getCurrentVersion(), 11);
+        TS_ASSERT_EQUALS(NamedCacheProtocol::getInstance()->getCurrentVersion(), 12);
         TS_ASSERT_EQUALS(NamedCacheProtocol::getInstance()->getSupportedVersion(), 2);
         NamedCacheFactory::Handle hFactory = NamedCacheFactory::create();
         hFactory->setVersion(10);

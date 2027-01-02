@@ -24,7 +24,7 @@ CacheServiceFactory::CacheServiceFactory()
 
 int32_t CacheServiceFactory::getVersion() const
     {
-    return 1;
+    return super::getVersion();
     }
 
 

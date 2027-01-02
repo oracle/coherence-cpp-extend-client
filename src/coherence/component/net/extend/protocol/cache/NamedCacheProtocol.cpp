@@ -38,7 +38,7 @@ String::View NamedCacheProtocol::getName() const
 
 int32_t NamedCacheProtocol::getCurrentVersion() const
     {
-    return 11;
+    return 12;
     }
 
 int32_t NamedCacheProtocol::getSupportedVersion() const

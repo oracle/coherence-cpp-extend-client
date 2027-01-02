@@ -7,6 +7,7 @@
 #include "private/coherence/component/util/RunnableCacheEvent.hpp"
 
 #include "coherence/net/NamedCache.hpp"
+#include "private/coherence/util/TraceScope.hpp"
 
 #include "private/coherence/util/logging/Logger.hpp"
 
@@ -20,7 +21,8 @@ using coherence::util::logging::Logger;
 
 RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
         Listeners::View vListeners)
-        : f_vListeners(self(), vListeners),
+        : m_traceContext(coherence::util::tracing::Tracing::capture()),
+          f_vListeners(self(), vListeners),
           f_hListenerSupport(self()),
           f_hMapEvent(self(), hMapEvent),
           f_hMapListener(self())
@@ -31,7 +33,8 @@ RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
 
 RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
         MapListener::Handle hListener)
-        : f_vListeners(self()),
+        : m_traceContext(coherence::util::tracing::Tracing::capture()),
+          f_vListeners(self()),
           f_hListenerSupport(self()),
           f_hMapEvent(self(), hMapEvent),
           f_hMapListener(self(), hListener)
@@ -43,7 +46,8 @@ RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
 
 RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
         MapListenerSupport::Handle hListenerSupport)
-        : f_vListeners(self()),
+        : m_traceContext(coherence::util::tracing::Tracing::capture()),
+          f_vListeners(self()),
           f_hListenerSupport(self(), hListenerSupport),
           f_hMapEvent(self(), hMapEvent),
           f_hMapListener(self())
@@ -57,6 +61,8 @@ RunnableCacheEvent::RunnableCacheEvent(MapEvent::Handle hMapEvent,
 
 void RunnableCacheEvent::run()
     {
+    coherence::util::TraceScope trace("coherence.extend.listener", m_traceContext,
+            false, !m_traceContext.empty());
     MapEvent::Handle hEvent = getMapEvent();
 
     if (cast<NamedCache::View>(hEvent->getSource())->isActive())

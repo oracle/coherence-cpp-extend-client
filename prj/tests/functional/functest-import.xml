@@ -86,6 +86,17 @@
       <sysproperty key="tangosol.pof.config" value="${pof.config.uri}"/>
       <sysproperty key="test.override" value="${test.override}"/>
     </java>
+
+    <!-- Establish the cluster in a persistent server before ClusterControl
+         joins it. If that short-lived JVM wins the startup race, its exit
+         can leave legacy servers without the well-known NameService port. -->
+    <waitfor maxwait="90" maxwaitunit="second"
+             checkevery="250" checkeveryunit="millisecond"
+             timeoutproperty="functional.proxy.start.failed">
+      <socket server="127.0.0.1" port="${proxy.port}"/>
+    </waitfor>
+    <fail if="functional.proxy.start.failed"
+          message="Extend proxy did not start on 127.0.0.1:${proxy.port}; see ${log.name}"/>
   </target>
 
   <target name="ensurecluster" depends="configure-pof">
