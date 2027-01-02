@@ -88,11 +88,20 @@ class TopicResponse : public class_spec<TopicResponse, extends<AbstractPofRespon
     {
     friend class factory<TopicResponse>;
     public:
+        TopicResponse() : value(self()) {}
         int32_t getTypeId() const override { return 0; }
+        void readExternal(PofReader::Handle in) override
+            {
+            COH_ENSURE(in->getVersionId() == 1);
+            AbstractPofResponse::readExternal(in);
+            }
         bool isExecuteInOrder() const override { return true; }
         void run() override;
         // Set on the service thread before the waiting caller is notified.
         uint64_t receipt = 0;
+        Position position{};
+        int64_t timestamp = 0;
+        MemberView<Binary> value;
     };
 
 class TopicEvent : public class_spec<TopicEvent, extends<AbstractPofMessage> >
@@ -111,6 +120,7 @@ class TopicEvent : public class_spec<TopicEvent, extends<AbstractPofMessage> >
         void run() override {}
         void readExternal(PofReader::Handle in) override
             {
+            COH_ENSURE(in->getVersionId() == 1);
             AbstractPofMessage::readExternal(in);
             switch (type)
                 {

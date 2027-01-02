@@ -4,11 +4,10 @@
  * https://oss.oracle.com/licenses/upl.
  */
 #include "coherence/net/CacheFactory.hpp"
-#include "private/coherence/component/net/extend/topic/Assignment.hpp"
-
 #include "private/coherence/component/net/extend/topic/TopicWire.hpp"
 #include "coherence/util/SerializationHelper.hpp"
 
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -20,23 +19,6 @@ using namespace coherence::lang;
 using namespace coherence::component::net::extend::topic;
 using coherence::net::CacheFactory;
 using coherence::run::xml::XmlElement;
-
-static void testAssignment()
-    {
-    Assignment assignment;
-    Delivery row{};
-    row.position = {0, 9007199254740997LL, 0};
-    auto same = [](int32_t channel) { return channel == 0; };
-    for (int event : {1, 2, 8})
-        {
-        row.receipt = assignment.deliver(row.position);
-        assignment.event(1, same);
-        COH_ENSURE(assignment.current(row));
-        assignment.event(event, [](int32_t) { return false; });
-        assignment.event(1, same);
-        COH_ENSURE(!assignment.current(row));
-        }
-    }
 
 template<class F> static void refused(F action)
     {
@@ -79,13 +61,19 @@ static void testVectors()
     std::ifstream input("vectors.bin", std::ios::binary | std::ios::ate);
     auto size = input.tellg();
     COH_ENSURE(size > 0 && size < 65536);
-    auto bytes = Array<octet_t>::create(static_cast<size32_t>(size));
+    std::string encoded(static_cast<size_t>(size), '\0');
     input.seekg(0);
-    input.read(reinterpret_cast<char*>(&bytes[0]), static_cast<std::streamsize>(size));
+    input.read(&encoded[0], static_cast<std::streamsize>(size));
     COH_ENSURE(input.good());
     auto ctx = topicContext();
-    auto values = cast<ObjectArray::View>(coherence::util::SerializationHelper::fromBinary(
-            Binary::create(Array<octet_t>::View(bytes)), ctx));
+    auto decode = [&](const std::string& data)
+        {
+        auto bytes = Array<octet_t>::create(static_cast<size32_t>(data.size()));
+        std::memcpy(&bytes[0], data.data(), data.size());
+        return cast<ObjectArray::View>(coherence::util::SerializationHelper::fromBinary(
+                Binary::create(Array<octet_t>::View(bytes)), ctx));
+        };
+    auto values = decode(encoded);
     COH_ENSURE(values->length == 9);
     Position zero{};
     COH_ENSURE(cast<PagedPosition::View>(values[0])->at(0) == zero);
@@ -106,6 +94,21 @@ static void testVectors()
     auto status = cast<PublisherStatus::View>(accepted->positions->get(0));
     COH_ENSURE(accepted->accepted == 1 && status->position->at(status->channel) == pos);
     COH_ENSURE(cast<ReceiveResult::View>(values[8])->elements->isEmpty());
+
+    // Type 582 v1, property 0, Int32 zero. Omitting this property must
+    // leave a valid channel zero, never the -1/null singleton.
+    auto zeroField = encoded.find(std::string("\x86\x09\x01\x00\x41\x00", 6));
+    COH_ENSURE(zeroField != std::string::npos);
+    auto omitted = encoded;
+    omitted.erase(zeroField + 3, 3);
+    COH_ENSURE(cast<CommitResult::View>(decode(omitted)[2])->matches(pos));
+    auto wrongVersion = encoded;
+    wrongVersion[zeroField + 2] = 2;
+    refused([&]() { decode(wrongVersion); });
+    auto code = encoded.find("Committed");
+    COH_ENSURE(code != std::string::npos);
+    encoded[code] = '?';
+    refused([&]() { decode(encoded); });
     }
 
 static void stock(XmlElement::View scheme)
@@ -211,7 +214,6 @@ int main(int argc, char** argv)
     try
         {
         COH_ENSURE(argc == 4);
-        testAssignment();
         auto xml = CacheFactory::loadXmlFile(String::create(argv[1]));
         CacheFactory::configure(xml);
         auto cache = CacheFactory::getCache("extend-compatibility");

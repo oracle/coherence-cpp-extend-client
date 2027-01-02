@@ -70,6 +70,7 @@ class PagedPosition : public class_spec<PagedPosition, extends<Object>, implemen
 
         void readExternal(PofReader::Handle in) override
             {
+            COH_ENSURE(in->getVersionId() == 0);
             page = in->readInt64(0);
             offset = in->readInt32(1);
             }
@@ -113,6 +114,7 @@ class PublishResult : public Result<PublishResult>
 
         void readExternal(PofReader::Handle in) override
             {
+            COH_ENSURE(in->getVersionId() == 0);
             channel = in->readInt32(0);
             accepted = in->readInt32(1);
             positions = in->readLongArray(2, SparseArray::create());
@@ -130,6 +132,7 @@ class ReceiveResult : public Result<ReceiveResult>
         MemberView<Collection> elements;
         void readExternal(PofReader::Handle in) override
             {
+            COH_ENSURE(in->getVersionId() == 0);
             elements = in->readCollection(0, ArrayList::create());
             COH_ENSURE(in->readInt32(1) == 0);
             auto status = cast<ReceiveStatus::View>(in->readObject(2));
@@ -180,6 +183,7 @@ class CommitResult : public Result<CommitResult>
 
         void readExternal(PofReader::Handle in) override
             {
+            COH_ENSURE(in->getVersionId() == 1);
             channel = in->readInt32(0);
             position = cast<PagedPosition::View>(in->readObject(1));
             String::View code = cast<CommitCode::View>(in->readObject(2))->name;

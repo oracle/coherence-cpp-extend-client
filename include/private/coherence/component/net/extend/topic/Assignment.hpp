@@ -24,16 +24,31 @@ class Assignment
             m_receipt = 0;
             }
 
-        void check(bool receiving = false)
+        void check()
             {
             std::lock_guard<std::mutex> lock(m_mutex);
-            COH_ENSURE(!m_closed && (!receiving || !m_receipt));
+            COH_ENSURE(!m_closed);
+            }
+
+        void beginReceive()
+            {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            COH_ENSURE(!m_closed && !m_receipt && !m_waiting);
+            m_waiting = true;
+            }
+
+        void empty()
+            {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            COH_ENSURE(!m_closed && m_waiting);
+            m_waiting = false;
             }
 
         uint64_t deliver(Position position)
             {
             std::lock_guard<std::mutex> lock(m_mutex);
-            COH_ENSURE(!m_closed && !m_receipt);
+            COH_ENSURE(!m_closed && m_waiting && !m_receipt);
+            m_waiting = false;
             static std::atomic<uint64_t> next(0);
             m_position = position;
             return m_receipt = ++next;
@@ -52,6 +67,7 @@ class Assignment
                 case 2:
                 case 8: // connector disconnected, TCP may still be live
                     m_receipt = 0;
+                    m_waiting = false;
                     break;
                 case 3:
                 case 4:
@@ -75,6 +91,7 @@ class Assignment
     private:
         std::mutex m_mutex;
         bool m_closed = false;
+        bool m_waiting = false;
         uint64_t m_receipt = 0;
         Position m_position{};
     };
