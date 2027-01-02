@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
 public final class TopicFaultPeer {
     public static void main(String[] args) throws Exception {
         try {
-            NamedTopic<Long> topic = CacheFactory.getConfigurableCacheFactory().ensureTopic("faults");
+            NamedTopic<Long> topic = CacheFactory.getConfigurableCacheFactory().ensureTopic(args[0]);
             topic.ensureSubscriberGroup("fault");
             Files.writeString(Path.of("fault.ready"), "ready");
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);

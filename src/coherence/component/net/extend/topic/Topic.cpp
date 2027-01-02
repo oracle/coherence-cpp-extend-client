@@ -20,6 +20,7 @@
 
 COH_OPEN_NAMESPACE5(coherence,component,net,extend,topic)
 
+using coherence::io::Serializer;
 using coherence::net::DefaultOperationalContext;
 using coherence::net::URI;
 using coherence::net::messaging::Message;
@@ -298,16 +299,26 @@ Topic::Publisher::Publisher(Owner* owner) : m_owner(owner) {}
 Topic::Publisher::~Publisher() { delete m_owner; }
 void Topic::Publisher::close() { m_owner->session->close(); }
 void Topic::Publisher::cancel() { close(); }
+bool Topic::Publisher::isClosed() const
+    {
+    return m_owner->session->receiver->assignment.isRetired();
+    }
 
 Topic::Subscriber::Subscriber(Owner* owner) : m_owner(owner) {}
 Topic::Subscriber::~Subscriber() { delete m_owner; }
 void Topic::Subscriber::close() { m_owner->session->close(); }
 void Topic::Subscriber::cancel() { close(); }
+bool Topic::Subscriber::isClosed() const
+    {
+    return m_owner->session->receiver->assignment.isRetired();
+    }
 
 // One outstanding operation per owner. Close/cancel can interrupt a blocked
 // wait. Never re-open a channel or retry after entering the send path.
-static Object::Holder mutate(Session& session, TopicRequest::Handle req)
+static Object::Holder mutate(Session& session, TopicRequest::Handle req, Dispatch* dispatch)
     {
+    if (dispatch)
+        dispatch->begin(true);
     try
         {
         return session.channel->request(req, 15000);
@@ -319,17 +330,24 @@ static Object::Holder mutate(Session& session, TopicRequest::Handle req)
         }
     }
 
-Position Topic::Publisher::publish(int32_t channel, Object::View value)
+Position Topic::Publisher::publish(int32_t channel, Object::View value,
+        Dispatch* dispatch, Serializer::View serializer)
     {
+    // Application serializers can call back into the SDK. Keep them
+    // outside the owner lock, then fence cancellation immediately before send.
+    COH_ENSURE(channel >= 0 && channel < m_owner->channels);
+    if (serializer == NULL)
+        serializer = SystemPofContext::getInstance();
+    auto binary = SerializationHelper::toBinary(value, serializer);
+    COH_ENSURE(binary->length() <= m_owner->maxBytes);
+
     std::lock_guard<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     session->receiver->assignment.check();
-    COH_ENSURE(channel >= 0 && channel < m_owner->channels);
     auto req = request(session->channel, topic::publish);
     req->channel = channel;
-    req->value = SerializationHelper::toBinary(value, SystemPofContext::getInstance());
-    COH_ENSURE(req->value->length() <= m_owner->maxBytes);
-    auto result = cast<PublishResult::View>(mutate(*session, req));
+    req->value = binary;
+    auto result = cast<PublishResult::View>(mutate(*session, req, dispatch));
     COH_ENSURE(result->channel == channel && result->accepted == 1 &&
             result->status->name->equals("Success") &&
             (result->errors == NULL || result->errors->isEmpty()) &&
@@ -340,11 +358,13 @@ Position Topic::Publisher::publish(int32_t channel, Object::View value)
     return status->position->at(channel);
     }
 
-bool Topic::Subscriber::receive(Delivery& result)
+bool Topic::Subscriber::receive(Delivery& result, Dispatch* dispatch, Serializer::View serializer)
     {
-    std::lock_guard<std::mutex> guard(m_owner->lock);
+    std::unique_lock<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     auto& assignment = session->receiver->assignment;
+    if (dispatch)
+        dispatch->begin(false);
     assignment.beginReceive();
     try
         {
@@ -360,8 +380,11 @@ bool Topic::Subscriber::receive(Delivery& result)
         result.position = response->position;
         result.timestamp = response->timestamp;
         result.receipt = response->receipt;
-        result.value = SerializationHelper::fromBinary(response->value, SystemPofContext::getInstance());
-        COH_ENSURE(assignment.current(result));
+        guard.unlock();
+        if (serializer == NULL)
+            serializer = SystemPofContext::getInstance();
+        result.value = SerializationHelper::fromBinary(response->value, serializer);
+        COH_ENSURE(result.value != NULL && assignment.current(result));
         return true;
         }
     catch (...)
@@ -371,18 +394,22 @@ bool Topic::Subscriber::receive(Delivery& result)
         }
     }
 
-void Topic::Subscriber::heartbeat()
+void Topic::Subscriber::heartbeat(Dispatch* dispatch)
     {
     std::lock_guard<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     session->receiver->assignment.check();
+    if (dispatch)
+        dispatch->begin(false);
     session->channel->request(request(session->channel, topic::heartbeat), 15000);
     }
 
-static bool queryOwnership(Session& session, int32_t channel)
+static bool queryOwnership(Session& session, int32_t channel, Dispatch* dispatch)
     {
     auto& assignment = session.receiver->assignment;
     assignment.check();
+    if (dispatch)
+        dispatch->begin(false);
     auto reply = session.channel->request(request(session.channel, owned), 15000);
     auto channels = cast<Collection::View>(reply);
     auto contains = [&](int32_t id)
@@ -396,20 +423,20 @@ static bool queryOwnership(Session& session, int32_t channel)
     return contains(channel);
     }
 
-bool Topic::Subscriber::owns(int32_t channel)
+bool Topic::Subscriber::owns(int32_t channel, Dispatch* dispatch)
     {
     std::lock_guard<std::mutex> guard(m_owner->lock);
-    return queryOwnership(*m_owner->session, channel);
+    return queryOwnership(*m_owner->session, channel, dispatch);
     }
 
-Commit Topic::Subscriber::commit(const Delivery& element)
+Commit Topic::Subscriber::commit(const Delivery& element, Dispatch* dispatch)
     {
     std::lock_guard<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     auto& assignment = session->receiver->assignment;
     auto position = element.position;
     COH_ENSURE(assignment.current(element));
-    COH_ENSURE(queryOwnership(*session, position.channel));
+    COH_ENSURE(queryOwnership(*session, position.channel, dispatch));
     auto req = request(session->channel, topic::commit);
     auto paged = PagedPosition::create();
     paged->page = position.page;
@@ -418,14 +445,14 @@ Commit Topic::Subscriber::commit(const Delivery& element)
     req->position = paged;
 
     COH_ENSURE(assignment.current(element));
-    auto reply = cast<ObjectArray::View>(mutate(*session, req));
+    auto reply = cast<ObjectArray::View>(mutate(*session, req, dispatch));
     COH_ENSURE(reply->length == 2 && (reply[1] == NULL || instanceof<PagedPosition::View>(reply[1])));
     auto result = cast<CommitResult::View>(reply[0]);
     // The second entry is a possibly newer head. It never replaces the
     // position attached to this delivery.
     COH_ENSURE(result->matches(position));
     bool current = assignment.current(element, true);
-    return {result->status, result->confirms(current), result->error};
+    return {result->status, result->confirms(current), result->position != NULL, result->error};
     }
 
 COH_CLOSE_NAMESPACE5

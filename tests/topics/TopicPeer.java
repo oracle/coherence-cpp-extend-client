@@ -60,9 +60,16 @@ public final class TopicPeer {
                         throw new AssertionError("Wrong Java channel");
                     }
                 }
+                NamedTopic<TopicPayload> source = factory.ensureTopic("async-input-" + route);
+                NamedTopic<Object> sink = factory.ensureTopic("async-output-" + route);
+                source.ensureSubscriberGroup("cpp");
+                sink.ensureSubscriberGroup("java");
+                try (Publisher<TopicPayload> pub = source.createPublisher(Publisher.OrderBy.id(1))) {
+                    pub.publish(new TopicPayload(9007199254740997L, route)).get(20, TimeUnit.SECONDS);
+                }
                 Files.writeString(Path.of(route + ".ready"), "ready");
                 Path published = Path.of(route + ".positions");
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(220);
                 while (!Files.exists(published)) {
                     if (System.nanoTime() >= deadline) {
                         throw new AssertionError("C++ did not finish " + route);
@@ -88,6 +95,26 @@ public final class TopicPeer {
                 if (output.getRemainingMessages("java") != 0) {
                     throw new AssertionError("Java commit did not advance the group");
                 }
+                if (source.getRemainingMessages("cpp") != 0 || sink.getRemainingMessages("java") != 2) {
+                    throw new AssertionError("Unexpected public API group progress");
+                }
+                try (Subscriber<Object> sub = sink.createSubscriber(Subscriber.inGroup("java"))) {
+                    var first = sub.receive().get(20, TimeUnit.SECONDS);
+                    var value = (TopicPayload) first.getValue();
+                    if (first.getChannel() != 1 || value.id != 9007199254740997L
+                            || !route.equals(value.extra) || !first.commit().isSuccess()) {
+                        throw new AssertionError("Lost an evolvable field or reordered publications");
+                    }
+                    var second = sub.receive().get(20, TimeUnit.SECONDS);
+                    if (second.getChannel() != 1 || !Long.valueOf(9007199254740999L).equals(second.getValue())
+                            || !second.commit().isSuccess()) {
+                        throw new AssertionError("Wrong second publication");
+                    }
+                }
+                if (sink.getRemainingMessages("java") != 0) {
+                    throw new AssertionError("Java subscriber did not consume public API publications");
+                }
+                System.out.println("ASYNC_VERIFIED " + route);
                 System.out.println("VERIFIED " + route);
                 Files.writeString(Path.of(route + ".verified"), "VERIFIED");
             }

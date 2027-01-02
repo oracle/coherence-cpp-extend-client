@@ -2,7 +2,7 @@
 # Licensed under the Universal Permissive License v 1.0 as shown at
 # https://oss.oracle.com/licenses/upl.
 
-"""Verify private Extend Topics, durable progress and legacy isolation for every CE lane."""
+"""Verify private and installed public Extend Topics, durable progress and legacy isolation for every CE lane."""
 import argparse
 from contextlib import ExitStack
 import importlib.util
@@ -56,7 +56,8 @@ def test_release(args, release):
     classes.mkdir(parents=True, exist_ok=True)
     sources = [ROOT / "tests/tracing/TracingTestServer.java"]
     if capable:
-        sources.extend([ROOT / "tests/topics/TopicPeer.java", ROOT / "tests/topics/TopicFaultPeer.java"])
+        sources.extend([ROOT / "tests/topics/TopicPeer.java", ROOT / "tests/topics/TopicFaultPeer.java",
+                        ROOT / "tests/topics/TopicPayload.java"])
     subprocess.run([str(java_home / "bin/javac"), "-cp", str(jar), "-d", str(classes)] +
                    [str(src) for src in sources], check=True)
     cp = os.pathsep.join(map(str, (jar, classes)))
@@ -95,9 +96,10 @@ def test_release(args, release):
                   "-Dcoherence.wka=127.0.0.1", "-Dcoherence.localhost=127.0.0.1",
                   f"-Dcoherence.clusterport={cluster}", "-Dcoherence.serializer=pof",
                   f"-Dcoherence.cacheconfig={config}",
-
                   f"-Dtest.proxy.port={proxy}", "-Dtest.client.auth=" + ("required" if mode == "mtls" else "none"),
                   "-Dcoherence.distributed.threads.min=2", "-Dcoherence.distributed.threads.max=2"]
+        if capable:
+            common.append("-Dcoherence.pof.config=" + (ROOT / "tests/topics/pof-config.xml").as_uri())
         with ExitStack() as stack:
             def start(role, *options):
                 return stack.enter_context(tls.running(common + list(options), role + ".log"))
@@ -132,6 +134,15 @@ def test_release(args, release):
                 expected = "REDELIVERED_COMMITTED_EMPTY" if capable else "TOPICS_UNSUPPORTED"
                 if result.returncode or "CACHE_VERIFIED" not in text or expected not in text:
                     raise RuntimeError(f"{version} {mode} {route} exit {result.returncode}\n{text[-4000:]}")
+                public_probe(args.public, "client.xml", profile, route)
+                if capable and mode == "plain" and not discovery:
+                    example = args.client.with_name("topic-example" + args.client.suffix)
+                    with Path("example.log").open("w") as output:
+                        subprocess.run([str(example), "topics.xml"], stdout=output, stderr=subprocess.STDOUT,
+                                       check=True, timeout=60)
+                    if "Received hello" not in Path("example.log").read_text(errors="replace"):
+                        raise RuntimeError("Installed example did not receive its published value")
+                    print(f"EXAMPLE_PASS {version}", flush=True)
                 positions = re.findall(r"^PUBLISHED (1 [0-9]+ [0-9]+)$", text, re.M)
                 if capable:
                     temp = Path("positions.tmp")
@@ -140,29 +151,63 @@ def test_release(args, release):
                     wait_peer(peer, route + ".verified")
                 if storage.poll() is not None or server.poll() is not None:
                     raise RuntimeError("Fixture exited before verification")
-                evidence = dict(version=version, mode=mode, route=route, profile=profile, positions=positions)
+                evidence = dict(public_api=True, version=version, mode=mode, route=route, profile=profile, positions=positions)
                 Path(route + ".json").write_text(json.dumps(evidence, indent=2) + "\n")
+                print(f"ASYNC_PASS {version} {mode} {route} {profile}", flush=True)
                 print(f"TOPIC_PASS {version} {mode} {route} {profile}", flush=True)
             if capable and peer.wait(timeout=30):
                 raise RuntimeError("Observer shutdown failed")
             if capable and mode == "plain":
-                witness = start("witness", "-Dcoherence.distributed.localstorage=false",
-                                "-Dtest.proxy.enabled=false", "TopicFaultPeer")
-                wait_peer(witness, "fault.ready")
-                with relay(proxy) as endpoint:
-                    tls.configure(endpoint)
-                    client_config = ET.parse("client.xml")
-                    tcp = client_config.find(".//tcp-initiator")
-                    tcp.remove(tcp.find("socket-provider"))
-                    client_config.write("fault.xml")
-                    tcp.find(".//port").text = str(proxy)
-                    client_config.write("client.xml")
-                    with Path("fault.log").open("w") as log:
-                        subprocess.run([str(args.client), "client.xml", "fault", "direct"], stdout=log,
-                                       stderr=subprocess.STDOUT, check=True, timeout=90)
-                if witness.wait(timeout=30) or "FAULTS_VERIFIED" not in Path("witness.log").read_text(errors="replace"):
-                    raise RuntimeError("Java could not verify fault outcomes")
-                print(f"TOPIC_FAULT_PASS {version}", flush=True)
+                for label in ("faults", "async-faults", "async-lost-commit"):
+                    for marker in Path(".").glob("fault.*"):
+                        marker.unlink()
+                    lose_commit = label == "async-lost-commit"
+                    witness = start(label + "-witness", "-Dcoherence.distributed.localstorage=false",
+                                    "-Dtest.proxy.enabled=false", "TopicFaultPeer", label)
+                    wait_peer(witness, "fault.ready")
+                    with relay(proxy, lose_commit) as endpoint:
+                        tls.configure(endpoint)
+                        client_config = ET.parse("client.xml")
+                        tcp = client_config.find(".//tcp-initiator")
+                        tcp.remove(tcp.find("socket-provider"))
+                        client_config.write("fault.xml")
+                        tcp.find(".//port").text = str(proxy)
+                        client_config.write("client.xml")
+                        if label != "faults":
+                            public_probe(args.public, "fault.xml", "lost" if lose_commit else "fault", label)
+                        else:
+                            with Path("private-fault.log").open("w") as log:
+                                subprocess.run([str(args.client), "client.xml", "fault", "direct"], stdout=log,
+                                               stderr=subprocess.STDOUT, check=True, timeout=90)
+                    log = Path(label + "-witness.log")
+                    if witness.wait(timeout=30) or "FAULTS_VERIFIED" not in log.read_text(errors="replace"):
+                        raise RuntimeError("Java could not verify fault outcomes")
+                    marker = {"faults": "TOPIC_FAULT_PASS", "async-faults": "ASYNC_FAULT_PASS",
+                              "async-lost-commit": "ASYNC_COMMIT_LOSS_PASS"}
+                    print(f"{marker[label]} {version}", flush=True)
+
+
+def public_probe(client, source, profile, route):
+    config = ET.parse(source)
+    root = config.getroot()
+    root.remove(root.find("caching-scheme-mapping"))
+    root.insert(0, ET.fromstring(
+        "<topic-scheme-mapping><topic-mapping><topic-name>async-*</topic-name>"
+        "<scheme-name>topics</scheme-name></topic-mapping></topic-scheme-mapping>"))
+    scheme = root.find(".//remote-cache-scheme")
+    scheme.tag = "remote-topic-scheme"
+    scheme.find("scheme-name").text = "topics"
+    scheme.find("service-name").text = "RemoteTopic"
+    config.write("topics.xml")
+    path = Path("async-" + route + ".log")
+    with path.open("w") as log:
+        result = subprocess.run([str(client), "topics.xml", profile, route],
+                                stdout=log, stderr=subprocess.STDOUT, timeout=100)
+    text = path.read_text(errors="replace")
+    expected = {"capable": "ASYNC_ROUND_TRIP", "legacy": "ASYNC_LEGACY_CACHE_VERIFIED",
+                "fault": "ASYNC_FAULTS", "lost": "ASYNC_LOST_COMMIT"}
+    if result.returncode or expected[profile] not in text:
+        raise RuntimeError(f"Public API {profile} {route} exit {result.returncode}\n{text[-4000:]}")
 
 
 def wait_peer(peer, marker):
@@ -185,6 +230,7 @@ def main():
     args = parser.parse_args()
     for name in ("client", "library", "openssl", "servers"):
         setattr(args, name, getattr(args, name).resolve())
+    args.public = args.client.with_name("async-topic-probe" + args.client.suffix)
     path_var = {"darwin": "DYLD_LIBRARY_PATH", "win32": "PATH"}.get(sys.platform, "LD_LIBRARY_PATH")
     os.environ[path_var] = os.pathsep.join([str(args.library), str(args.openssl / "lib"), str(args.openssl / "bin"), os.environ.get(path_var, "")])
     failures = []

@@ -8,6 +8,7 @@
 
 #include "coherence/lang.ns"
 #include "coherence/run/xml/XmlElement.hpp"
+#include "coherence/io/Serializer.hpp"
 
 COH_OPEN_NAMESPACE5(coherence,component,net,extend,topic)
 
@@ -37,10 +38,20 @@ enum class CommitStatus
     committed, alreadyCommitted, unowned, rejected, nothingToCommit
     };
 
+// The asynchronous caller claims each possible send under the same lock
+// as cancellation. A commit can involve a separate read-only ownership query.
+struct Dispatch
+    {
+    virtual void begin(bool mutation) = 0;
+    protected:
+        ~Dispatch() = default;
+    };
+
 struct Commit
     {
     CommitStatus status;
     bool ownershipConfirmed;
+    bool hasPosition;
     Exception::View error;
     };
 
@@ -55,7 +66,9 @@ class COH_EXPORT Topic
                 ~Publisher();
                 Publisher(const Publisher&) = delete;
                 Publisher& operator=(const Publisher&) = delete;
-                Position publish(int32_t channel, Object::View value);
+                Position publish(int32_t channel, Object::View value,
+                        Dispatch* dispatch = NULL, coherence::io::Serializer::View serializer = NULL);
+                bool isClosed() const;
                 void cancel();
                 void close();
             private:
@@ -69,10 +82,12 @@ class COH_EXPORT Topic
                 ~Subscriber();
                 Subscriber(const Subscriber&) = delete;
                 Subscriber& operator=(const Subscriber&) = delete;
-                bool receive(Delivery& result);
-                void heartbeat();
-                bool owns(int32_t channel);
-                Commit commit(const Delivery& element);
+                bool receive(Delivery& result, Dispatch* dispatch = NULL,
+                        coherence::io::Serializer::View serializer = NULL);
+                void heartbeat(Dispatch* dispatch = NULL);
+                bool owns(int32_t channel, Dispatch* dispatch = NULL);
+                Commit commit(const Delivery& element, Dispatch* dispatch = NULL);
+                bool isClosed() const;
                 void cancel();
                 void close();
             private:

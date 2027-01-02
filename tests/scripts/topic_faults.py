@@ -2,7 +2,7 @@
 # Licensed under the Universal Permissive License v 1.0 as shown at
 # https://oss.oracle.com/licenses/upl.
 
-"""Loopback relay for the private Topics probe. Plaintext, one request per owner."""
+"""Loopback relay for the Topics probes. Plaintext, one request per owner."""
 
 from contextlib import contextmanager
 from pathlib import Path
@@ -71,7 +71,11 @@ class Handler(socketserver.BaseRequestHandler):
                         else:
                             if key and op == 0:
                                 request = pending.pop(key, None)
-                                if request == 7:
+                                if request == 17 and self.server.lose_commit:
+                                    # Java replied, but the application cannot know its outcome.
+                                    self.server.dropped.set()
+                                    return
+                                if request == 7 and not self.server.lose_commit:
                                     Path("fault.held").touch()
                                     self.server.held.set()
                                     continue
@@ -82,12 +86,14 @@ class Handler(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def relay(proxy):
+def relay(proxy, lose_commit=False):
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
         server.proxy = proxy
         server.mutations = []
         server.fences = []
         server.held = threading.Event()
+        server.lose_commit = lose_commit
+        server.dropped = threading.Event()
         thread = threading.Thread(target=server.serve_forever)
         thread.start()
         try:
@@ -95,5 +101,8 @@ def relay(proxy):
         finally:
             server.shutdown()
             thread.join()
-    if not server.held.is_set() or server.mutations != [7, 17] or server.fences != [13, 17]:
+    if lose_commit:
+        if not server.dropped.is_set() or server.mutations != [7, 17] or server.fences:
+            raise AssertionError(f"Missing commit loss or unexpected replay {server.mutations}")
+    elif not server.held.is_set() or server.mutations != [7, 17] or server.fences != [13, 17]:
         raise AssertionError(f"Fault relay evidence {server.held.is_set()} {server.mutations} {server.fences}")

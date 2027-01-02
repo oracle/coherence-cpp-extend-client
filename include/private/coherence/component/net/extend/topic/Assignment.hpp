@@ -24,6 +24,12 @@ class Assignment
             m_receipt = 0;
             }
 
+        bool isRetired()
+            {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            return m_closed;
+            }
+
         void check()
             {
             std::lock_guard<std::mutex> lock(m_mutex);

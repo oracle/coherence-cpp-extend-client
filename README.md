@@ -133,6 +133,21 @@ The `14.1.1.0.x` line negotiates protocol 10 and throws
 remain supported. Readiness is a point-in-time observation, so applications must
 still handle operation failures.
 
+## Asynchronous Extend Topics
+
+The development SDK supports named, durable subscriber groups and ordered,
+single-channel publishers through
+[`coherence::net::topic::TopicService`](include/public/coherence/net/topic/TopicService.hpp).
+Publishing, receiving, explicit commits, ownership queries and heartbeats
+return operation handles with timed waits and optional callbacks.
+
+The tested `15.1.1.0.x`, `26.1.0.0.x`, `26.10` and `27.01-SNAPSHOT` proxies
+support this profile. The tested 14.x proxies explicitly reject Topics
+negotiation with `UnsupportedOperationException`. Cache connections remain
+independent. Configure a POF proxy and a paged topic, then follow the
+[installed SDK example](examples/topics/README.md) for connection settings,
+group setup, cancellation and handling uncertain writes.
+
 ## Client maintenance policy
 
 We develop new features on `main` and reserve the `v14.1.1.0` and `v14.1.2.0`
