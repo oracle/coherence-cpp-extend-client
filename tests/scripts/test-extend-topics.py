@@ -10,7 +10,6 @@ import json
 import os
 from pathlib import Path
 import re
-import socket
 import subprocess
 import sys
 import time
@@ -24,23 +23,6 @@ tls = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tls)
 ET.register_namespace("", "http://xmlns.oracle.com/coherence/coherence-cache-config")
 NS = {"c": "http://xmlns.oracle.com/coherence/coherence-cache-config"}
-
-
-def wait_cluster(server, storage, endpoint):
-    for _ in range(90):
-        if server.poll() is not None or storage.poll() is not None:
-            raise RuntimeError("Java fixture exited; inspect proxy.log and storage.log")
-        # A listening proxy can precede storage joining the service. Require
-        # both members to complete a real storage operation before testing.
-        if not all(Path(name).exists() for name in ("proxy.ready", "storage.ready")):
-            time.sleep(1)
-            continue
-        try:
-            with socket.create_connection(("127.0.0.1", endpoint), timeout=1):
-                return
-        except OSError:
-            time.sleep(1)
-    raise RuntimeError("Java fixture readiness timed out")
 
 
 def test_release(args, release):
@@ -114,7 +96,7 @@ def test_release(args, release):
                             "-Dtest.proxy.enabled=false", "-Dtest.ready=storage.ready", "tracing.TracingTestServer")
             server = start("proxy", "-Dcoherence.distributed.localstorage=false",
                            "-Dtest.proxy.enabled=true", "-Dtest.ready=proxy.ready", "tracing.TracingTestServer")
-            wait_cluster(server, storage, proxy)
+            proxy = tls.wait_cluster(server, storage)
             if capable:
                 peer = start("observer", "-Dcoherence.distributed.localstorage=false",
                              "-Dtest.proxy.enabled=false", "TopicPeer")
