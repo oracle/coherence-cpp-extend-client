@@ -143,6 +143,12 @@ jobs:
           tests/compatibility/extend-smoke.cpp -L "$lib_dir" -Wl,-rpath,"$lib_dir" \
           -lcoherence-debug -o "$RUNNER_TEMP/extend-smoke"
 
+        g++ -std=c++17 -pthread -I include -I include/public -I build/include/linux/x64/debug/public \
+          tests/topics/topic-probe.cpp -L "$lib_dir" -Wl,-rpath,"$lib_dir" \
+          -lcoherence-debug -o "$RUNNER_TEMP/topic-probe"
+        profile=stock
+        if [[ "$COHERENCE_VERSION" == 14.* ]]; then profile=legacy; fi
+
         # The legacy image's server-cache-config.xml fixes the proxy serializer
         # to Java. Its bundled default cache configuration can use POF.
         cache_config=()
@@ -164,14 +170,15 @@ jobs:
             break
           fi
           if (: </dev/tcp/127.0.0.1/20000) 2>/dev/null; then
-            if timeout 45 "$RUNNER_TEMP/extend-smoke" tests/compatibility/extend-cache-config.xml; then
+            if timeout 45 "$RUNNER_TEMP/extend-smoke" tests/compatibility/extend-cache-config.xml &&
+               timeout 90 "$RUNNER_TEMP/topic-probe" tests/compatibility/extend-cache-config.xml "$profile" direct; then
               exit 0
             fi
             break
           fi
           sleep 1
         done
-        printf 'Extend cache operation failed for %s on 127.0.0.1:20000\n' "$COHERENCE_IMAGE" >&2
+        printf 'Extend cache or Topics operation failed for %s on 127.0.0.1:20000\n' "$COHERENCE_IMAGE" >&2
         docker logs --tail 150 coherence-ce-extend >&2
         exit 1
 

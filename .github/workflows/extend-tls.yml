@@ -16,6 +16,9 @@ on:
       - 'include/**'
       - 'src/**'
       - 'adapters/opentelemetry/**'
+      - 'tests/topics/**'
+      - 'tests/scripts/test-extend-topics.py'
+      - 'tests/scripts/topic_faults.py'
       - 'tests/tracing/**'
       - 'tests/scripts/*tracing*'
       - 'tests/compatibility/**'
@@ -303,7 +306,7 @@ jobs:
             runner: windows-2025-vs2026
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.image }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Install Linux runtime packages
         if: matrix.image
@@ -363,6 +366,22 @@ jobs:
           esac
           python3 tests/scripts/test-extend-tracing.py "build/bin/$platform/debug/$client" \
             "build/lib/$platform/debug" build/openssl build/tls-servers build/tracing-fixture
+      - name: Verify private Extend Topics and legacy compatibility on all six CE releases
+        shell: bash
+        env:
+          COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
+          JDK21: ${{ steps.java21.outputs.path }}
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              platform=linux/x64
+              if [ "$RUNNER_ARCH" = ARM64 ]; then platform=linux/aarch64; fi
+              client=topic-probe ;;
+            macOS) platform=osx/aarch64; client=topic-probe ;;
+            Windows) platform=windows/x64; client=topic-probe.exe ;;
+          esac
+          python3 tests/scripts/test-extend-topics.py "build/bin/$platform/debug/$client" \
+            "build/lib/$platform/debug" build/openssl build/tls-servers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -372,5 +391,7 @@ jobs:
             build/tracing-results/**/*.jsonl
             build/tracing-results/**/*.spans
             build/tracing-results/**/*.log
+            build/topics-results/**/*.json
+            build/topics-results/**/*.log
           if-no-files-found: error
           retention-days: 7
