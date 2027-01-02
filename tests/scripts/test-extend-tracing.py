@@ -11,7 +11,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import time
@@ -109,23 +108,6 @@ def verify(cpp, proxy_path, storage_path, propagated):
             "propagation": propagated}
 
 
-def wait_cluster(server, storage, endpoint):
-    for _ in range(90):
-        if server.poll() is not None or storage.poll() is not None:
-            raise RuntimeError("Java fixture exited; inspect proxy.log and storage.log")
-        # A listening proxy can precede storage joining the service. Require
-        # both members to complete a real storage operation before testing.
-        if not all(Path(name).exists() for name in ("proxy.ready", "storage.ready")):
-            time.sleep(1)
-            continue
-        try:
-            with socket.create_connection(("127.0.0.1", endpoint), timeout=1):
-                return
-        except OSError:
-            time.sleep(1)
-    raise RuntimeError("Java fixture readiness timed out")
-
-
 def test_release(args, release):
     version = release["version"]
     capable = not version.startswith(("14.1.1-", "14.1.2-"))
@@ -174,7 +156,7 @@ def test_release(args, release):
             server = stack.enter_context(tls.running(common + ["-Dcoherence.distributed.localstorage=false",
                 "-Dtest.proxy.enabled=true", "-Dotel.service.name=proxy", "-Dtest.traces=proxy.jsonl",
                 "-Dtest.ready=proxy.ready", "tracing.TracingTestServer"], "proxy.log"))
-            wait_cluster(server, storage, proxy)
+            proxy = tls.wait_cluster(server, storage)
             for discovery in (False, True):
                 tls.configure(cluster if discovery else proxy, discovery=discovery,
                               identity="client" if mode == "mtls" else None,

@@ -46,6 +46,27 @@ def cluster_port():
     raise RuntimeError("No free TCP and UDP cluster port on loopback")
 
 
+def wait_cluster(server, storage):
+    """Return the registered Extend port for the two-member Topics and tracing fixtures."""
+    for _ in range(90):
+        if server.poll() is not None or storage.poll() is not None:
+            raise RuntimeError("Java fixture exited; inspect proxy.log and storage.log")
+        # A listening proxy can precede storage joining the service. Require
+        # both members to complete a real storage operation before testing.
+        if not all(Path(name).exists() for name in ("proxy.ready", "storage.ready")):
+            time.sleep(1)
+            continue
+        endpoint = int(Path("proxy.ready").read_text().strip())
+        if not 0 < endpoint < 65536:
+            raise RuntimeError(f"Invalid Extend port {endpoint}")
+        try:
+            with socket.create_connection(("127.0.0.1", endpoint), timeout=1):
+                return endpoint
+        except OSError:
+            time.sleep(1)
+    raise RuntimeError("Java fixture readiness timed out")
+
+
 def credentials(openssl):
     def run(*args):
         subprocess.run([openssl, *args], check=True, stdout=subprocess.DEVNULL)

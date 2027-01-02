@@ -30,6 +30,13 @@ public final class TopicPeer {
         var pos = new PagedPosition(9007199254740997L, 0);
         var entries = new SparseArray<Publisher.Status>();
         entries.set(0, new SimplePublisherStatus(0, pos));
+        var sparse = new SparseArray<Publisher.Status>();
+        sparse.set(0, new SimplePublisherStatus(0, pos));
+        sparse.set(2, new SimplePublisherStatus(0, new PagedPosition(pos.getPage(), 1)));
+        var errors = new SparseArray<Throwable>();
+        errors.set(1, new IllegalStateException("item refused"));
+        var conflict = new SparseArray<Throwable>();
+        conflict.set(0, new IllegalArgumentException("conflicting status"));
         Object[] values = {
             new PagedPosition(0, 0),
             Subscriber.CommitResult.NOTHING_TO_COMMIT,
@@ -40,9 +47,32 @@ public final class TopicPeer {
             new Subscriber.CommitResult(0, pos, new IllegalArgumentException("rejected")),
             new SimplePublishResult(0, 1, entries, null, 0, null, PublishResult.Status.Success),
             new SimpleReceiveResult(new ArrayDeque<>(), 0, ReceiveResult.Status.Success,
-                    new PagedPosition(-1, Integer.MAX_VALUE))
+                    new PagedPosition(-1, Integer.MAX_VALUE)),
+            new SimplePublishResult(0, 3, sparse, errors, 17, null, PublishResult.Status.TopicFull),
+            new SimplePublishResult(0, 1, entries, null, 2, 42L, PublishResult.Status.Retry),
+            new SimplePublishResult(0, 0, null, null, 0, null, PublishResult.Status.TopicFull),
+            new SimplePublishResult(0, 3, sparse, null, 0, null, PublishResult.Status.Success),
+            new SimplePublishResult(0, 1, sparse, null, 0, null, PublishResult.Status.Retry),
+            new SimplePublishResult(0, 1, entries, conflict, 0, null, PublishResult.Status.Success)
         };
         Files.write(Path.of("vectors.bin"), ExternalizableHelper.toBinary(values, ctx).toByteArray());
+    }
+
+    private static void verifyBatch(NamedTopic<Long> topic, long start, int count) throws Exception {
+        if (topic.getRemainingMessages("java") != count) {
+            throw new AssertionError("Incorrect publication count for " + topic.getName());
+        }
+        try (Subscriber<Long> sub = topic.createSubscriber(Subscriber.inGroup("java"))) {
+            for (int i = 0; i < count; i++) {
+                var row = sub.receive().get(20, TimeUnit.SECONDS);
+                if (row.getChannel() != 1 || row.getValue() != start + i || !row.commit().isSuccess()) {
+                    throw new AssertionError("Wrong batch element " + i + " on " + topic.getName());
+                }
+            }
+        }
+        if (topic.getRemainingMessages("java") != 0) {
+            throw new AssertionError("Unexpected extra batch element");
+        }
     }
 
     public static void main(String[] args) throws Exception {
@@ -66,6 +96,28 @@ public final class TopicPeer {
                 sink.ensureSubscriberGroup("java");
                 try (Publisher<TopicPayload> pub = source.createPublisher(Publisher.OrderBy.id(1))) {
                     pub.publish(new TopicPayload(9007199254740997L, route)).get(20, TimeUnit.SECONDS);
+                }
+                NamedTopic<Long> batchIn = factory.ensureTopic("async-batch-input-" + route);
+                NamedTopic<Long> batchOut = factory.ensureTopic("async-batch-output-" + route);
+                NamedTopic<Long> tiny = factory.ensureTopic("async-tiny-" + route);
+                batchIn.ensureSubscriberGroup("cpp");
+                batchOut.ensureSubscriberGroup("java");
+                tiny.ensureSubscriberGroup("java");
+                // A FIXED 64-unit page advertises a 64-byte batch limit too.
+                // Leave two slots for a legal four-value C++ offer.
+                try (Publisher<Long> pub = tiny.createPublisher(Publisher.OrderBy.id(1))) {
+                    for (int i = 0; i < 62; ++i) {
+                        pub.publish(9007199254740959L + i);
+                    }
+                    pub.flush().get(20, TimeUnit.SECONDS);
+                }
+                if (tiny.getRemainingMessages("java") != 62) {
+                    throw new AssertionError("Did not seed the partial-offer page");
+                }
+                try (Publisher<Long> pub = batchIn.createPublisher(Publisher.OrderBy.id(1))) {
+                    for (int i = 0; i < 4; i++) {
+                        pub.publish(9007199254741001L + i).get(20, TimeUnit.SECONDS);
+                    }
                 }
                 Files.writeString(Path.of(route + ".ready"), "ready");
                 Path published = Path.of(route + ".positions");
@@ -114,6 +166,12 @@ public final class TopicPeer {
                 if (sink.getRemainingMessages("java") != 0) {
                     throw new AssertionError("Java subscriber did not consume public API publications");
                 }
+                if (batchIn.getRemainingMessages("cpp") != 0 || batchOut.getRemainingMessages("cpp") != 0) {
+                    throw new AssertionError("C++ batch commit did not advance the group");
+                }
+                verifyBatch(batchOut, 9007199254741011L, 3);
+                verifyBatch(tiny, 9007199254740959L, 64);
+                System.out.println("BATCH_VERIFIED " + route);
                 System.out.println("ASYNC_VERIFIED " + route);
                 System.out.println("VERIFIED " + route);
                 Files.writeString(Path.of(route + ".verified"), "VERIFIED");

@@ -9,15 +9,25 @@
 #include "coherence/lang.ns"
 #include "coherence/run/xml/XmlElement.hpp"
 #include "coherence/io/Serializer.hpp"
+#include "coherence/net/topic/Batch.hpp"
+#include <vector>
 
 COH_OPEN_NAMESPACE5(coherence,component,net,extend,topic)
 
-// Private single-value profile. The owner never rebinds to a new connection.
+using coherence::net::topic::maxBatchSize;
+class SimplePublishResult;
+
+// An owner never rebinds to a new connection.
 struct Position
     {
     int32_t channel;
     int64_t page;
     int32_t offset;
+
+    bool precedes(const Position& other) const
+        {
+        return page < other.page || (page == other.page && offset < other.offset);
+        }
 
     bool operator==(const Position& other) const
         {
@@ -68,6 +78,8 @@ class COH_EXPORT Topic
                 Publisher& operator=(const Publisher&) = delete;
                 Position publish(int32_t channel, Object::View value,
                         Dispatch* dispatch = NULL, coherence::io::Serializer::View serializer = NULL);
+                TypedHandle<const SimplePublishResult> publishBatch(int32_t channel, ObjectArray::View values,
+                        Dispatch* dispatch, coherence::io::Serializer::View serializer);
                 bool isClosed() const;
                 void cancel();
                 void close();
@@ -84,6 +96,8 @@ class COH_EXPORT Topic
                 Subscriber& operator=(const Subscriber&) = delete;
                 bool receive(Delivery& result, Dispatch* dispatch = NULL,
                         coherence::io::Serializer::View serializer = NULL);
+                std::vector<Delivery> receiveBatch(size32_t limit, Dispatch* dispatch,
+                        coherence::io::Serializer::View serializer);
                 void heartbeat(Dispatch* dispatch = NULL);
                 bool owns(int32_t channel, Dispatch* dispatch = NULL);
                 Commit commit(const Delivery& element, Dispatch* dispatch = NULL);

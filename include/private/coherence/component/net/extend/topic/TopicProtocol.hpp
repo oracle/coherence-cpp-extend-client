@@ -27,12 +27,13 @@ class TopicRequest : public class_spec<TopicRequest, extends<AbstractPofRequest>
     friend class factory<TopicRequest>;
     public:
         TopicRequest(int32_t op, bool service)
-            : name(self()), group(self()), value(self()), position(self()),
+            : name(self()), group(self()), values(self()), position(self()),
               m_op(op), m_service(service) {}
 
         MemberView<String> name;
         MemberView<String> group;
-        MemberView<Binary> value;
+        MemberView<Collection> values;
+        size32_t limit = 1;
         MemberView<PagedPosition> position;
         int32_t channel = 0;
 
@@ -59,14 +60,12 @@ class TopicRequest : public class_spec<TopicRequest, extends<AbstractPofRequest>
                 case publish:
                     {
                     out->writeInt32(10, channel);
-                    auto values = ArrayList::create();
-                    values->add(value);
                     out->writeCollection(11, values,
                             SystemClassLoader::getInstance()->loadByType(typeid(Binary)));
                     break;
                     }
                 case receive:
-                    out->writeInt32(11, 1);
+                    out->writeInt32(11, static_cast<int32_t>(limit));
                     break;
                 case commit:
                     out->writeInt32(10, channel);
@@ -88,7 +87,7 @@ class TopicResponse : public class_spec<TopicResponse, extends<AbstractPofRespon
     {
     friend class factory<TopicResponse>;
     public:
-        TopicResponse() : value(self()) {}
+        TopicResponse() : values(self()) {}
         int32_t getTypeId() const override { return 0; }
         void readExternal(PofReader::Handle in) override
             {
@@ -99,9 +98,9 @@ class TopicResponse : public class_spec<TopicResponse, extends<AbstractPofRespon
         void run() override;
         // Set on the service thread before the waiting caller is notified.
         uint64_t receipt = 0;
-        Position position{};
-        int64_t timestamp = 0;
-        MemberView<Binary> value;
+        std::vector<Position> positions;
+        std::vector<int64_t> timestamps;
+        MemberView<ObjectArray> values;
     };
 
 class TopicEvent : public class_spec<TopicEvent, extends<AbstractPofMessage> >

@@ -7,18 +7,26 @@
 #define COH_TOPIC_SUBSCRIBER_HPP
 
 #include "coherence/lang.ns"
+#include "coherence/net/topic/Batch.hpp"
 #include "coherence/net/topic/CommitResult.hpp"
 #include "coherence/net/topic/Element.hpp"
 #include "coherence/net/topic/Operation.hpp"
 
 COH_OPEN_NAMESPACE3(coherence,net,topic)
 
-/** Durable named group with at most one uncommitted element per subscriber. */
+/** Durable named group with at most one outstanding delivery batch per subscriber. */
 class COH_EXPORT Subscriber : public interface_spec<Subscriber>
     {
     public:
         /** Poll once. Returns an Element or NULL for a confirmed empty poll. */
         virtual Operation::Handle receive(Completion::Handle hCallback = NULL) = 0;
+
+        /**
+        * Poll once for up to cMax elements (1..maxBatchSize). Returns a
+        * ReceiveBatch, possibly empty. Settle the batch before polling again.
+        * A commit covers earlier deliveries only within the same channel.
+        */
+        Operation::Handle receiveBatch(size32_t cMax, Completion::Handle hCallback = NULL);
 
         /**
         * Cumulative acknowledgement in the original channel. Returns a
