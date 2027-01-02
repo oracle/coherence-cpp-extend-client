@@ -257,6 +257,11 @@ namespace
 
             Operation::Handle receive(Completion::Handle callback) override
                 {
+                return read(0, callback);
+                }
+
+            Operation::Handle read(int64_t millis, Completion::Handle callback)
+                {
                 COH_ENSURE(!isClosed());
                 return m_pool->submit(m_lane, callback,
                         [reader = m_reader, pof = m_pof](wire::Dispatch& dispatch) -> Object::View
@@ -265,19 +270,27 @@ namespace
                     if (!reader->receive(delivery, &dispatch, *pof))
                         return NULL;
                     return TopicElement::create(delivery);
-                    });
+                    }, true, millis);
                 }
 
-            Operation::Handle poll(size32_t limit, Completion::Handle callback)
+            Operation::Handle poll(size32_t limit, Completion::Handle callback, int64_t millis = 0)
                 {
                 COH_ENSURE(!isClosed());
                 COH_ENSURE(limit > 0 && limit <= maxBatchSize);
                 return m_pool->submit(m_lane, callback,
-                        [reader = m_reader, pof = m_pof, limit](wire::Dispatch& dispatch)
+                        [reader = m_reader, pof = m_pof, limit, millis](wire::Dispatch& dispatch) -> Object::View
                     {
                     auto rows = reader->receiveBatch(limit, &dispatch, *pof);
+                    if (millis && rows.empty())
+                        return NULL;
                     return TopicBatch::create(rows);
-                    });
+                    }, true, millis);
+                }
+
+            void schedule(int64_t millis)
+                {
+                COH_ENSURE(!isClosed());
+                m_pool->schedule(m_lane, millis);
                 }
 
             Operation::Handle commit(Element::View row, Completion::Handle callback) override
@@ -373,6 +386,7 @@ namespace
                 COH_ENSURE(!m_released);
                 Reader reader(new wire::Topic::Subscriber(m_topic.subscriber(group)));
                 auto lane = child([reader]() { reader->close(); });
+                lane->heartbeat = [reader]() { reader->heartbeat(); };
                 return RemoteSubscriber::create(m_pool, lane, m_pof, reader);
                 }
 
@@ -478,6 +492,7 @@ namespace
                 {
                 try
                     {
+                    m_threads[3] = std::thread([pool = m_pool]() { pool->runDeadlines(); });
                     for (int i = 0; i < 3; ++i)
                         m_threads[i] = std::thread([pool = m_pool, callbacks = i == 2]()
                             {
@@ -570,7 +585,7 @@ namespace
             FinalView<XmlElement> m_config;
             const Pof m_pof;
             const Pool m_pool;
-            std::thread m_threads[3];
+            std::thread m_threads[4];
         };
     }
 
@@ -584,12 +599,34 @@ Operation::Handle Publisher::publishBatch(ObjectArray::View values, Completion::
     return publisher->offer(values, callback);
     }
 
+static RemoteSubscriber& nativeSubscriber(Subscriber* owner)
+    {
+    auto subscriber = dynamic_cast<RemoteSubscriber*>(owner);
+    if (subscriber == NULL)
+        COH_THROW (UnsupportedOperationException::create("Requires a native Extend subscriber"));
+    return *subscriber;
+    }
+
 Operation::Handle Subscriber::receiveBatch(size32_t limit, Completion::Handle callback)
     {
-    auto subscriber = dynamic_cast<RemoteSubscriber*>(this);
-    if (subscriber == NULL)
-        COH_THROW (UnsupportedOperationException::create("Subscriber does not support batches"));
-    return subscriber->poll(limit, callback);
+    return nativeSubscriber(this).poll(limit, callback);
+    }
+
+Operation::Handle Subscriber::receiveFor(int64_t millis, Completion::Handle callback)
+    {
+    COH_ENSURE(millis > 0);
+    return nativeSubscriber(this).read(millis, callback);
+    }
+
+Operation::Handle Subscriber::receiveBatchFor(size32_t limit, int64_t millis, Completion::Handle callback)
+    {
+    COH_ENSURE(millis > 0);
+    return nativeSubscriber(this).poll(limit, callback, millis);
+    }
+
+void Subscriber::setHeartbeatInterval(int64_t millis)
+    {
+    nativeSubscriber(this).schedule(millis);
     }
 
 TopicService::Handle TopicService::create(XmlElement::View config,

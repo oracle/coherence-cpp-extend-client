@@ -15,9 +15,10 @@ COH_OPEN_NAMESPACE3(coherence,net,topic)
 
 /**
 * Explicit owner of Extend topics. Keep this handle alive for the entire
-* session. A service has a bounded queue shared by its children. Calls on a
-* single publisher or subscriber execute in submission order. Submission to
-* a closed or saturated owner throws IllegalStateException synchronously.
+* session. A service has a bounded queue shared by its children. Publications
+* and receives each retain order on their owner. Subscriber control requests
+* can run between empty polls of a timed receive. Submission to a closed or
+* saturated owner throws IllegalStateException synchronously.
 */
 class COH_EXPORT TopicService : public interface_spec<TopicService>
     {

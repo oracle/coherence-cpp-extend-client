@@ -24,31 +24,21 @@ int main(int argc, char** argv)
         auto publisher = topic->createPublisher(0);
         auto subscriber = topic->createSubscriber("example-readers");
 
-        // Start publication and a heartbeat independently. Wait only when
-        // the caller needs their results.
+        // Ask for renewals during idle processing. Use an interval well
+        // below the subscriber timeout configured on the server.
+        subscriber->setHeartbeatInterval(30000);
+        auto receive = subscriber->receiveFor(10000);
         auto publication = publisher->publish(String::create("hello"));
-        auto heartbeat = subscriber->heartbeat();
-        heartbeat->get();
         auto position = cast<Position::View>(publication->get());
         std::cout << "Published on channel " << position->getChannel() << std::endl;
 
-        for (int attempt = 0; attempt < 100; ++attempt)
-            {
-            auto element = cast<Element::View>(subscriber->receive()->get());
-            if (element == NULL)
-                {
-                Thread::sleep(100); // confirmed empty poll
-                continue;
-                }
-            std::cout << "Received " << element->getValue() << std::endl;
-            auto commit = cast<CommitResult::View>(subscriber->commit(element)->get());
-            if (!commit->isOwnershipConfirmed())
-                COH_THROW (IllegalStateException::create("Check group progress before continuing"));
-            service->close();
-            return 0;
-            }
+        auto element = cast<Element::View>(receive->get());
+        std::cout << "Received " << element->getValue() << std::endl;
+        auto commit = cast<CommitResult::View>(subscriber->commit(element)->get());
+        if (!commit->isOwnershipConfirmed())
+            COH_THROW (IllegalStateException::create("Check group progress before continuing"));
         service->close();
-        std::cerr << "No element received" << std::endl;
+        return 0;
         }
     catch (Exception::View error)
         {

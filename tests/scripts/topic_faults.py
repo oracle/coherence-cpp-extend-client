@@ -63,7 +63,7 @@ class Handler(socketserver.BaseRequestHandler):
                         op = body[0]
                         frame = prefix + channel + body
                         if sending:
-                            if key and op in (7, 17, 13):
+                            if key and op in (7, 17, 13, 24, 26):
                                 pending[key] = op
                                 if op in (7, 17):
                                     self.server.mutations.append(op)
@@ -71,6 +71,16 @@ class Handler(socketserver.BaseRequestHandler):
                         else:
                             if key and op == 0:
                                 request = pending.pop(key, None)
+                                if self.server.timing:
+                                    if request == 26 and not self.server.held.is_set():
+                                        Path("fault.held").touch()
+                                        self.server.held.set()
+                                        continue
+                                    if request == 24:
+                                        self.server.dropped.set()
+                                        return
+                                    self.request.sendall(frame)
+                                    continue
                                 if request == 17 and self.server.lose_commit:
                                     # Java replied, but the application cannot know its outcome.
                                     self.server.dropped.set()
@@ -86,9 +96,10 @@ class Handler(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def relay(proxy, lose_commit=False):
+def relay(proxy, lose_commit=False, timing=False):
     with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
         server.proxy = proxy
+        server.timing = timing
         server.mutations = []
         server.fences = []
         server.held = threading.Event()
@@ -101,7 +112,10 @@ def relay(proxy, lose_commit=False):
         finally:
             server.shutdown()
             thread.join()
-    if lose_commit:
+    if timing:
+        if not server.held.is_set() or not server.dropped.is_set() or server.mutations != [7, 17]:
+            raise AssertionError(f"Missing receive or heartbeat loss, or replay {server.mutations}")
+    elif lose_commit:
         if not server.dropped.is_set() or server.mutations != [7, 17] or server.fences:
             raise AssertionError(f"Missing commit loss or unexpected replay {server.mutations}")
     elif not server.held.is_set() or server.mutations != [7, 17] or server.fences != [13, 17]:

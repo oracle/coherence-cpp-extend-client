@@ -29,6 +29,16 @@ class COH_EXPORT Subscriber : public interface_spec<Subscriber>
         Operation::Handle receiveBatch(size32_t cMax, Completion::Handle hCallback = NULL);
 
         /**
+        * Wait for one element or a non-empty batch. The positive timeout
+        * (1..INT32_MAX milliseconds) includes queueing and every poll.
+        * Expiry fails the operation with RequestTimeoutException. An
+        * unanswered poll at expiry also closes this subscriber.
+        */
+        Operation::Handle receiveFor(int64_t cMillis, Completion::Handle hCallback = NULL);
+        Operation::Handle receiveBatchFor(size32_t cMax, int64_t cMillis,
+                Completion::Handle hCallback = NULL);
+
+        /**
         * Cumulative acknowledgement in the original channel. Returns a
         * CommitResult. A stale or foreign receipt fails before commit dispatch.
         */
@@ -37,7 +47,15 @@ class COH_EXPORT Subscriber : public interface_spec<Subscriber>
         /** Returns Boolean. Ownership can change immediately after the query. */
         virtual Operation::Handle owns(int32_t nChannel, Completion::Handle hCallback = NULL) = 0;
 
-        /** Renew the subscriber while idle. No background heartbeats are scheduled. */
+        /**
+        * Schedule acknowledged heartbeats on this subscriber. Use zero
+        * (the default) to disable, or 1..INT32_MAX milliseconds, well below
+        * the server's subscriber timeout. A renewal already started can finish.
+        * A failed automatic renewal closes this subscriber without committing.
+        */
+        void setHeartbeatInterval(int64_t cMillis);
+
+        /** Request an immediate heartbeat, independent of automatic renewal. */
         virtual Operation::Handle heartbeat(Completion::Handle hCallback = NULL) = 0;
 
         virtual bool isClosed() const = 0;
