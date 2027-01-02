@@ -256,7 +256,7 @@ jobs:
 
       - name: Package TLS libraries and test executables
         shell: bash
-        run: tar -cf tls-client.tar build/bin build/lib build/openssl/bin build/openssl/lib
+        run: tar -cf tls-client.tar build/bin build/lib build/topics-sdk/lib build/openssl/bin build/openssl/lib
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tls-client-${{ matrix.sdk || 'native' }}-${{ matrix.runner }}
