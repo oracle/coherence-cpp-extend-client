@@ -1,0 +1,97 @@
+# Asynchronous Extend Topics
+
+The [example](topic-example.cpp) opens a named group, publishes on channel 0,
+polls one message and commits the original delivery. Use a fresh test topic
+on a proxy with POF and paged Topics enabled. The [sample configuration](topics.xml)
+points at a local plaintext proxy on port 20000. To connect securely, use the
+[Extend TLS settings](../../README.md#tls-for-extend) in the same
+`tcp-initiator`. NameService discovery uses the configured cluster and proxy
+names. The discovery exchange itself is plaintext.
+
+Include `coherence/net/topic/TopicService.hpp` from a C++17 application and
+link the same Coherence library used for caches. From the repository root
+after configuring the native build environment, build the SDK distribution
+and both installed consumers with
+
+```sh
+ant -f prj/coherence/build.xml -Ddist.version.dir="$PWD/build/topics-sdk" build stage-sdk
+ant -f prj/tests/compatibility/build.xml -Dtopics.sdk="$PWD/build/topics-sdk" build
+```
+
+Pass the path to the XML file as the first argument to `topic-example`.
+For TLS, build the library with OpenSSL as described in the main README.
+
+## Ownership and configuration
+
+`TopicService::create(xml, pof, capacity)` takes a snapshot of the XML and
+application POF registrations. The optional second argument defaults to
+the current system POF context. Register the same user type IDs and field
+indexes on both sides before creating the service. The system protocol and
+application payload use separate POF contexts. Standard evolvable objects
+preserve unknown fields during a read and republish.
+
+Keep the service handle alive. Each service owns its topics independently.
+An exact topic-name mapping takes precedence over a trailing wildcard.
+Among wildcard mappings the longest prefix wins. A mapping names a
+`remote-topic-scheme` inside `caching-schemes`. Existing cache mappings
+continue to use the cache factory.
+
+Opening a topic or child connection, ensuring a group and releasing resources
+are synchronous. Calling `ensureTopic` twice for the same name shares one
+owner in that service. Releasing any alias invalidates its siblings and
+closes its publishers and subscribers. A subsequent ensure opens a new owner.
+Calling `release` on an old alias cannot release the replacement. No release
+or close destroys the topic or its groups.
+
+## Processing operations
+
+Each call below returns an `Operation::Handle`. Use `get()` to wait and
+`cast<T::View>` to read the result, or pass a `Completion::Handle` as the
+last argument to receive a notification. Callbacks receive an
+`Operation::View` with a terminal state. They execute serially on the
+service's completion thread. They can submit work or close the service.
+Return promptly, avoid waiting for another callback and handle application
+errors inside the callback. A callback exception cannot change the result.
+
+| Call | Successful result |
+| --- | --- |
+| `publisher->publish(value)` | A confirmed `Position` with its channel |
+| `publisher->flush()` | NULL after earlier operations have settled. Inspect each earlier result separately. |
+| `subscriber->receive()` | One `Element`, or NULL for a confirmed empty poll |
+| `subscriber->commit(element)` | A `CommitResult`, including the server status and any error |
+| `subscriber->owns(channel)` | A `Boolean` snapshot of the current assignment |
+| `subscriber->heartbeat()` | NULL after acknowledgement |
+
+Use a non-null POF value and keep it unchanged until publication completes.
+Publishers use one explicit channel. Calls on the same publisher or subscriber
+run in order. Two workers can execute independent owners concurrently.
+A service admits at most 256 operations by default, counting pending callback
+notifications. Supply a smaller or larger positive capacity when creating it.
+A closed owner or full queue rejects submission synchronously.
+
+Create the durable subscriber group **before publishing**. Process each
+element before committing it. This profile allows one outstanding delivery
+per subscriber. Commit is cumulative within its channel. Heartbeat explicitly
+during long idle periods. After loss or reassignment, close and reopen the
+subscriber to obtain a fresh delivery. The same channel number does not make
+an earlier receipt valid again. Compare positions only within a topic.
+
+## Timeouts, cancellation and recovery
+
+- `await(ms)` returns false on timeout. `get(ms)` throws
+  `RequestTimeoutException` on a wait timeout. Zero waits indefinitely.
+  Either way, a wait timeout leaves the operation running.
+- `cancel()` wins at most once. A queued cancellation sends nothing.
+  Cancellation after dispatch retires that owner and cancels its queued work.
+  Dropping the operation handle does not cancel it.
+- A failed or cancelled publish or commit with `isOutcomeUnknown()` may
+  already have affected storage. The client does not replay it. Check durable
+  progress or reconcile with application state before deciding what to do.
+- A successful commit operation can transport a negative server result.
+  Check `isOwnershipConfirmed()` on that result. Only a matching, error-free
+  `committed` or `alreadyCommitted` with continuing ownership confirms
+  progress locally. Java can return `unowned` after advancing the group.
+  An empty receive is distinct from a transport failure.
+- Close cancels pending work and never commits implicitly. Wait for the
+  operations you need before closing. Reopen explicitly after loss and
+  tolerate redelivery of uncommitted messages.

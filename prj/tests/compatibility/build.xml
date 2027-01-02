@@ -42,5 +42,27 @@
         </antcall>
       </then>
     </if>
+    <if>
+      <isset property="topics.sdk"/>
+      <then>
+        <!-- Resolve both consumers exclusively from the SDK distribution. -->
+        <antcall target="build-import.build">
+          <param name="project.name" value="async-topic-probe"/>
+          <param name="build.artifact" value="async-topic-probe"/>
+          <param name="project.libs" value="${client.library}"/>
+          <param name="project.lib.dir" value="${topics.sdk}/lib"/>
+          <param name="project.include" value="${topics.sdk}/include"/>
+          <param name="project.source" value="${tests.dir}/topics/async-topic-probe.cpp"/>
+        </antcall>
+        <antcall target="build-import.build">
+          <param name="project.name" value="topic-example"/>
+          <param name="build.artifact" value="topic-example"/>
+          <param name="project.libs" value="${client.library}"/>
+          <param name="project.lib.dir" value="${topics.sdk}/lib"/>
+          <param name="project.include" value="${topics.sdk}/include"/>
+          <param name="project.source" value="${main.dir}/examples/topics/topic-example.cpp"/>
+        </antcall>
+      </then>
+    </if>
   </target>
 </project>

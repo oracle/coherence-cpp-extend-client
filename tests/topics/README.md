@@ -1,10 +1,11 @@
-# Private Extend Topics interoperability
+# Extend Topics interoperability
 
-This probe exercises the Java simple subscriber (TopicService 12 and
+The private probe exercises the Java simple subscriber (TopicService 12 and
 NamedTopic 26) for named groups. Each owner negotiates Messaging 3,
 TopicServiceProtocol 1 and NamedTopicProtocol 1 on a dedicated Extend
 connection. Caches continue to work on a proxy that refuses Topics.
-The SDK has no public Topics API yet.
+The public probe and [example](../../examples/topics/README.md) compile and
+link against the staged SDK distribution without private headers.
 
 Process deliveries in channel order and explicitly commit the original
 element. A commit is cumulative in its channel. Close preserves the group.
@@ -22,8 +23,9 @@ or commit.
 
 ## Qualification
 
-Build the SDK, then build `prj/tests/compatibility/build.xml` with
-`-Dtls.tests=true`. The Extend TLS workflow runs `test-extend-topics.py`
+Build and stage the SDK with `build stage-sdk -Ddist.version.dir="$PWD/build/topics-sdk"`,
+then build `prj/tests/compatibility/build.xml` with `-Dtls.tests=true` and
+`-Dtopics.sdk="$PWD/build/topics-sdk"`. The Extend TLS workflow runs `test-extend-topics.py`
 with the same resolved CE jars, OpenSSL installation and JDKs as the
 cache and tracing probes. Each release gets a dedicated storage member
 and a storage-disabled proxy. Each route emits a JSON result. Both 14.x
@@ -36,3 +38,12 @@ that observer exits, a separate plaintext witness verifies a publication
 whose acknowledgement was withheld. The loopback relay injects connector
 loss and reassignment in the same write as the real ownership and commit
 responses. It counts requests so a duplicate mutation fails the test.
+
+The installed client also round-trips a Java v2 POF payload through a C++
+v1 class, verifies alias and session isolation, and closes the service
+from a completion callback. Java checks both publication order and the
+unknown v2 field. Additional plaintext controls exercise queue saturation,
+local cancellation before dispatch, wait timeouts, and an applied commit
+whose acknowledgement is dropped. Each fault scenario runs with an
+independent Java witness. Its final durable count and the relay's actual
+mutation count must both match.

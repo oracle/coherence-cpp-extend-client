@@ -1,0 +1,27 @@
+<?xml version="1.0"?>
+<!-- Copyright (c) 2027, Oracle and/or its affiliates. UPL 1.0 https://oss.oracle.com/licenses/upl. -->
+<cache-config>
+  <topic-scheme-mapping>
+    <topic-mapping>
+      <topic-name>async-*</topic-name>
+      <scheme-name>topics</scheme-name>
+    </topic-mapping>
+  </topic-scheme-mapping>
+  <caching-schemes>
+    <remote-topic-scheme>
+      <scheme-name>topics</scheme-name>
+      <service-name>RemoteTopic</service-name>
+      <initiator-config>
+        <tcp-initiator>
+          <remote-addresses>
+            <socket-address>
+              <address>127.0.0.1</address>
+              <port>20000</port>
+            </socket-address>
+          </remote-addresses>
+        </tcp-initiator>
+        <connect-timeout>10s</connect-timeout>
+      </initiator-config>
+    </remote-topic-scheme>
+  </caching-schemes>
+</cache-config>

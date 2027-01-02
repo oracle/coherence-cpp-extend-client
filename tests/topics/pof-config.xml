@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- Copyright (c) 2027, Oracle and/or its affiliates. UPL 1.0 https://oss.oracle.com/licenses/upl. -->
+<pof-config xmlns="http://xmlns.oracle.com/coherence/coherence-pof-config">
+  <user-type-list>
+    <include>coherence-pof-config.xml</include>
+    <user-type><type-id>22321</type-id><class-name>TopicPayload</class-name></user-type>
+  </user-type-list>
+</pof-config>

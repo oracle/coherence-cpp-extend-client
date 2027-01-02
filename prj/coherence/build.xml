@@ -109,7 +109,11 @@
 
   <target name       ="dist"
           description="Create the project distribution."
-          depends    ="resolve">
+          depends    ="resolve,stage-sdk"/>
+
+  <!-- Native consumers need the installed libraries and public headers.
+       Their Java fixtures are resolved separately, once per CE matrix. -->
+  <target name="stage-sdk" description="Stage a built native SDK for consumers.">
     <!-- Call "super.dist()" -->
     <antcall target="build-import.dist"/>
 

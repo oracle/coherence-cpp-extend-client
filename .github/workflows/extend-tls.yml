@@ -17,6 +17,7 @@ on:
       - 'src/**'
       - 'adapters/opentelemetry/**'
       - 'tests/topics/**'
+      - 'examples/topics/**'
       - 'tests/scripts/test-extend-topics.py'
       - 'tests/scripts/topic_faults.py'
       - 'tests/tracing/**'
@@ -182,8 +183,10 @@ jobs:
           if [ "$SDK" = ol8 ]; then source /opt/rh/gcc-toolset-15/enable; fi
           source bin/cfglocal.sh
           export LD_LIBRARY_PATH="$PWD/build/openssl/lib"
-          ant -f prj/coherence/build.xml -Dopenssl.dir="$PWD/build/openssl" -Dextra=-Wno-error build
-          ant -f prj/tests/compatibility/build.xml -Dtls.tests=true -Dextra=-Wno-error build
+          ant -f prj/coherence/build.xml -Dopenssl.dir="$PWD/build/openssl" -Dextra=-Wno-error \
+            -Ddist.version.dir="$PWD/build/topics-sdk" build stage-sdk
+          ant -f prj/tests/compatibility/build.xml -Dtls.tests=true -Dextra=-Wno-error \
+            -Dtopics.sdk="$PWD/build/topics-sdk" build
       - name: Build OpenSSL and the TLS client on Windows
         if: runner.os == 'Windows'
         shell: cmd
@@ -198,8 +201,8 @@ jobs:
             cd ..
           )
           call bin\cfgwindows.cmd || exit /b 1
-          call ant -f prj\coherence\build.xml "-Dopenssl.dir=%GITHUB_WORKSPACE%\build\openssl" build || exit /b 1
-          call ant -f prj\tests\compatibility\build.xml -Dtls.tests=true build || exit /b 1
+          call ant -f prj\coherence\build.xml "-Dopenssl.dir=%GITHUB_WORKSPACE%\build\openssl" "-Ddist.version.dir=%GITHUB_WORKSPACE%\build\topics-sdk" build stage-sdk || exit /b 1
+          call ant -f prj\tests\compatibility\build.xml -Dtls.tests=true "-Dtopics.sdk=%GITHUB_WORKSPACE%\build\topics-sdk" build || exit /b 1
 
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         id: otel
@@ -253,7 +256,7 @@ jobs:
 
       - name: Package TLS libraries and test executables
         shell: bash
-        run: tar -cf tls-client.tar build/bin build/lib build/openssl/bin build/openssl/lib
+        run: tar -cf tls-client.tar build/bin build/lib build/topics-sdk/lib build/openssl/bin build/openssl/lib
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tls-client-${{ matrix.sdk || 'native' }}-${{ matrix.runner }}
@@ -366,7 +369,7 @@ jobs:
           esac
           python3 tests/scripts/test-extend-tracing.py "build/bin/$platform/debug/$client" \
             "build/lib/$platform/debug" build/openssl build/tls-servers build/tracing-fixture
-      - name: Verify private Extend Topics and legacy compatibility on all six CE releases
+      - name: Verify installed and private Extend Topics and legacy compatibility on all six CE releases
         shell: bash
         env:
           COHERENCE_RELEASES: ${{ needs.ce-versions.outputs.matrix }}
@@ -381,7 +384,7 @@ jobs:
             Windows) platform=windows/x64; client=topic-probe.exe ;;
           esac
           python3 tests/scripts/test-extend-topics.py "build/bin/$platform/debug/$client" \
-            "build/lib/$platform/debug" build/openssl build/tls-servers
+            build/topics-sdk/lib build/openssl build/tls-servers
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
