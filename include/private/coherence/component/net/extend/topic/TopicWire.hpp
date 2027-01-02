@@ -101,13 +101,16 @@ class PublisherStatus : public Result<PublisherStatus>
             }
     };
 
-class PublishResult : public Result<PublishResult>
+// Keep these batch codecs distinct from the earlier single-element types.
+// The standalone protocol probe also instantiates these templates.
+class SimplePublishResult : public Result<SimplePublishResult>
     {
-    friend class factory<PublishResult>;
+    friend class factory<SimplePublishResult>;
     public:
-        PublishResult() : positions(self()), errors(self()), status(self()) {}
+        SimplePublishResult() : positions(self()), errors(self()), status(self()) {}
         int32_t channel = 0;
         int32_t accepted = 0;
+        int32_t remaining = 0;
         MemberView<LongArray> positions;
         MemberView<LongArray> errors;
         MemberView<PublishStatus> status;
@@ -119,16 +122,51 @@ class PublishResult : public Result<PublishResult>
             accepted = in->readInt32(1);
             positions = in->readLongArray(2, SparseArray::create());
             errors = in->readLongArray(3, SparseArray::create());
-            // Capacity and retry cookies never trigger an automatic resend.
+            remaining = in->readInt32(4);
+            // The proxy prepares the next page. Skip its private retry cookie.
             status = cast<PublishStatus::View>(in->readObject(6));
+            }
+
+        // OfferProcessor numbers positions and errors by original index.
+        // Never compact a sparse array or assign positions to an unanswered suffix.
+        void validate(int32_t expected, size32_t count) const
+            {
+            COH_ENSURE(count > 0 && count <= maxBatchSize && channel == expected);
+            COH_ENSURE(accepted >= 0 && static_cast<size32_t>(accepted) <= count);
+            COH_ENSURE(status != NULL && remaining >= 0);
+            COH_ENSURE(status->name->equals("Retry") || status->name->equals("TopicFull") ||
+                    (status->name->equals("Success") && static_cast<size32_t>(accepted) == count));
+            auto valid = [&](LongArray::View array)
+                {
+                return array == NULL || array->isEmpty() ||
+                        (array->getFirstIndex() >= 0 && array->getLastIndex() < accepted);
+                };
+            COH_ENSURE(valid(positions) && valid(errors));
+            Position previous{channel, -1, -1};
+            for (int32_t i = 0; i < accepted; ++i)
+                {
+                bool placed = positions != NULL && positions->exists(i);
+                bool failed = errors != NULL && errors->exists(i);
+                COH_ENSURE(placed != failed);
+                if (failed)
+                    {
+                    COH_ENSURE(instanceof<Exception::View>(errors->get(i)));
+                    continue;
+                    }
+                auto item = cast<PublisherStatus::View>(positions->get(i));
+                COH_ENSURE(item != NULL && item->channel == channel && item->position != NULL);
+                auto position = item->position->at(channel);
+                COH_ENSURE(position.page >= 0 && position.offset >= 0 && previous.precedes(position));
+                previous = position;
+                }
             }
     };
 
-class ReceiveResult : public Result<ReceiveResult>
+class SimpleReceiveResult : public Result<SimpleReceiveResult>
     {
-    friend class factory<ReceiveResult>;
+    friend class factory<SimpleReceiveResult>;
     public:
-        ReceiveResult() : elements(self()) {}
+        SimpleReceiveResult() : elements(self()) {}
         MemberView<Collection> elements;
         void readExternal(PofReader::Handle in) override
             {
@@ -139,7 +177,7 @@ class ReceiveResult : public Result<ReceiveResult>
             COH_ENSURE(status->name->equals("Success"));
             auto head = cast<PagedPosition::View>(in->readObject(3));
             COH_ENSURE(head->page == -1 && head->offset == INT32_MAX);
-            COH_ENSURE(elements->size() <= 1);
+            COH_ENSURE(elements->size() <= maxBatchSize);
             }
     };
 
@@ -219,14 +257,14 @@ template<class T> void registerType(SimplePofContext::Handle ctx, int32_t id)
     ctx->registerUserType(id, TypedClass<T>::create(), PortableObjectSerializer::create(id));
     }
 
-inline SimplePofContext::Handle topicContext()
+static inline SimplePofContext::Handle topicContext()
     {
     auto ctx = cast<SimplePofContext::Handle>(SystemPofContext::getInstance()->clone());
     registerType<PublisherStatus>(ctx, 540);
     registerType<PublishStatus>(ctx, 541);
-    registerType<PublishResult>(ctx, 542);
+    registerType<SimplePublishResult>(ctx, 542);
     registerType<ReceiveStatus>(ctx, 545);
-    registerType<ReceiveResult>(ctx, 546);
+    registerType<SimpleReceiveResult>(ctx, 546);
     registerType<PublisherEvent>(ctx, 547);
     registerType<SubscriberGroup>(ctx, 560);
     registerType<PagedPosition>(ctx, 580);

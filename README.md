@@ -140,6 +140,9 @@ single-channel publishers through
 [`coherence::net::topic::TopicService`](include/public/coherence/net/topic/TopicService.hpp).
 Publishing, receiving, explicit commits, ownership queries and heartbeats
 return operation handles with timed waits and optional callbacks.
+[Batch publishing and receiving](examples/topics/README.md#bounded-batches)
+support up to 256 items in one request. Publish results retain the outcome
+for each input, including partial acceptance when a page fills.
 
 The tested `15.1.1.0.x`, `26.1.0.0.x`, `26.10` and `27.01-SNAPSHOT` proxies
 support this profile. The tested 14.x proxies explicitly reject Topics

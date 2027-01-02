@@ -9,6 +9,7 @@
 #include "coherence/net/CacheFactory.hpp"
 #include "coherence/net/messaging/ConnectionException.hpp"
 #include "private/coherence/component/net/extend/topic/TopicExecutor.hpp"
+#include "private/coherence/component/net/extend/topic/TopicWire.hpp"
 
 #include <map>
 #include <vector>
@@ -77,6 +78,75 @@ namespace
             const uint64_t m_receipt;
         };
 
+    class BatchReceipt : public class_spec<BatchReceipt, extends<Object>, implements<PublishBatchResult> >
+        {
+        friend class factory<BatchReceipt>;
+        public:
+            BatchReceipt(wire::SimplePublishResult::View result, size32_t count)
+                : m_status(result->status->name->equals("Success") ? success :
+                        result->status->name->equals("Retry") ? retry : topicFull),
+                  m_accepted(static_cast<size32_t>(result->accepted)), m_remaining(result->remaining),
+                  m_items(self(), ObjectArray::create(count))
+                {
+                for (size32_t i = 0; i < m_accepted; ++i)
+                    {
+                    if (result->errors != NULL && result->errors->exists(i))
+                        (*m_items)[i] = result->errors->get(i);
+                    else
+                        {
+                        auto item = cast<wire::PublisherStatus::View>(result->positions->get(i));
+                        (*m_items)[i] = TopicPosition::create(item->position->at(result->channel));
+                        }
+                    }
+                }
+
+            Status getStatus() const override { return m_status; }
+            size32_t getSize() const override { return m_items->length; }
+            size32_t getAcceptedCount() const override { return m_accepted; }
+            int32_t getRemainingCapacity() const override { return m_remaining; }
+
+            Outcome getOutcome(size32_t i) const override
+                {
+                if ((*m_items)[i] == NULL)
+                    return unconfirmed;
+                return instanceof<Position::View>((*m_items)[i]) ? confirmed : rejected;
+                }
+
+            Position::View getPosition(size32_t i) const override
+                {
+                return cast<Position::View>((*m_items)[i], false);
+                }
+
+            Exception::View getError(size32_t i) const override
+                {
+                return cast<Exception::View>((*m_items)[i], false);
+                }
+
+        private:
+            const Status m_status;
+            const size32_t m_accepted;
+            const int32_t m_remaining;
+            FinalHandle<ObjectArray> m_items;
+        };
+
+    class TopicBatch : public class_spec<TopicBatch, extends<Object>, implements<ReceiveBatch> >
+        {
+        friend class factory<TopicBatch>;
+        public:
+            explicit TopicBatch(const std::vector<wire::Delivery>& rows)
+                : m_rows(self(), ObjectArray::create(static_cast<size32_t>(rows.size())))
+                {
+                for (size32_t i = 0; i < m_rows->length; ++i)
+                    (*m_rows)[i] = TopicElement::create(rows[i]);
+                }
+
+            size32_t getSize() const override { return m_rows->length; }
+            Element::View getElement(size32_t i) const override { return cast<Element::View>((*m_rows)[i]); }
+
+        private:
+            FinalHandle<ObjectArray> m_rows;
+        };
+
     class TopicCommit : public class_spec<TopicCommit, extends<Object>, implements<CommitResult> >
         {
         friend class factory<TopicCommit>;
@@ -139,6 +209,25 @@ namespace
                     });
                 }
 
+            Operation::Handle offer(ObjectArray::View values, Completion::Handle callback)
+                {
+                COH_ENSURE(!isClosed());
+                COH_ENSURE(values != NULL && values->length > 0 && values->length <= maxBatchSize);
+                auto snapshot = ObjectArray::create(values->length);
+                for (size32_t i = 0; i < values->length; ++i)
+                    {
+                    COH_ENSURE(values[i] != NULL);
+                    snapshot[i] = values[i];
+                    }
+                return m_pool->submit(m_lane, callback, [writer = m_writer, pof = m_pof,
+                        channel = m_channel, input = pin<ObjectArray>(snapshot)](wire::Dispatch& dispatch)
+                    {
+                    ObjectArray::View batch = *input;
+                    auto result = writer->publishBatch(channel, batch, &dispatch, *pof);
+                    return BatchReceipt::create(result, batch->length);
+                    });
+                }
+
             Operation::Handle flush(Completion::Handle callback) override
                 {
                 COH_ENSURE(!isClosed());
@@ -176,6 +265,18 @@ namespace
                     if (!reader->receive(delivery, &dispatch, *pof))
                         return NULL;
                     return TopicElement::create(delivery);
+                    });
+                }
+
+            Operation::Handle poll(size32_t limit, Completion::Handle callback)
+                {
+                COH_ENSURE(!isClosed());
+                COH_ENSURE(limit > 0 && limit <= maxBatchSize);
+                return m_pool->submit(m_lane, callback,
+                        [reader = m_reader, pof = m_pof, limit](wire::Dispatch& dispatch)
+                    {
+                    auto rows = reader->receiveBatch(limit, &dispatch, *pof);
+                    return TopicBatch::create(rows);
                     });
                 }
 
@@ -471,6 +572,24 @@ namespace
             const Pool m_pool;
             std::thread m_threads[3];
         };
+    }
+
+// Keep the original public virtual interfaces intact. Only the native
+// Extend owners currently implement these single-request operations.
+Operation::Handle Publisher::publishBatch(ObjectArray::View values, Completion::Handle callback)
+    {
+    auto publisher = dynamic_cast<RemotePublisher*>(this);
+    if (publisher == NULL)
+        COH_THROW (UnsupportedOperationException::create("Publisher does not support batches"));
+    return publisher->offer(values, callback);
+    }
+
+Operation::Handle Subscriber::receiveBatch(size32_t limit, Completion::Handle callback)
+    {
+    auto subscriber = dynamic_cast<RemoteSubscriber*>(this);
+    if (subscriber == NULL)
+        COH_THROW (UnsupportedOperationException::create("Subscriber does not support batches"));
+    return subscriber->poll(limit, callback);
     }
 
 TopicService::Handle TopicService::create(XmlElement::View config,

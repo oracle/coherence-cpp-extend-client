@@ -15,6 +15,7 @@ public final class TopicFaultPeer {
     public static void main(String[] args) throws Exception {
         try {
             NamedTopic<Long> topic = CacheFactory.getConfigurableCacheFactory().ensureTopic(args[0]);
+            int expected = args[0].startsWith("async-batch-") ? 3 : 1;
             topic.ensureSubscriberGroup("fault");
             Files.writeString(Path.of("fault.ready"), "ready");
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(90);
@@ -24,7 +25,7 @@ public final class TopicFaultPeer {
                 }
                 Thread.sleep(50);
             }
-            if (topic.getRemainingMessages("fault") != 1) {
+            if (topic.getRemainingMessages("fault") != expected) {
                 throw new AssertionError("Unexpected publication count");
             }
             Files.writeString(Path.of("fault.applied"), "applied");

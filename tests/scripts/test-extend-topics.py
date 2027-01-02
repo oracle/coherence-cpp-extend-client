@@ -72,8 +72,14 @@ def test_release(args, release):
         if capable:
             tree.getroot().insert(0, ET.fromstring("<defaults><serializer>pof</serializer></defaults>"))
             tree.getroot().insert(2, ET.fromstring(
-                "<topic-scheme-mapping><topic-mapping><topic-name>*</topic-name>"
+                "<topic-scheme-mapping><topic-mapping><topic-name>async-tiny-*</topic-name>"
+                "<scheme-name>tiny</scheme-name></topic-mapping><topic-mapping><topic-name>*</topic-name>"
                 "<scheme-name>topics</scheme-name></topic-mapping></topic-scheme-mapping>"))
+            # Force a real Retry reply with an accepted prefix and an untouched suffix.
+            tree.find("c:caching-schemes", NS).insert(0, ET.fromstring(
+                "<paged-topic-scheme><scheme-name>tiny</scheme-name><service-name>TinyTopics</service-name>"
+                "<autostart>true</autostart><channel-count>3</channel-count><page-size>64</page-size>"
+                "<element-calculator>FIXED</element-calculator></paged-topic-scheme>"))
             tree.find("c:caching-schemes", NS).insert(0, ET.fromstring(
                 "<paged-topic-scheme><scheme-name>topics</scheme-name><service-name>TestTopics</service-name>"
                 "<channel-count>3</channel-count><autostart>true</autostart></paged-topic-scheme>"))
@@ -151,17 +157,27 @@ def test_release(args, release):
                     wait_peer(peer, route + ".verified")
                 if storage.poll() is not None or server.poll() is not None:
                     raise RuntimeError("Fixture exited before verification")
-                evidence = dict(public_api=True, version=version, mode=mode, route=route, profile=profile, positions=positions)
+                evidence = dict(public_api=True, batches=capable, version=version, mode=mode,
+                                route=route, profile=profile, positions=positions)
                 Path(route + ".json").write_text(json.dumps(evidence, indent=2) + "\n")
+                if capable:
+                    print(f"BATCH_PASS {version} {mode} {route}", flush=True)
                 print(f"ASYNC_PASS {version} {mode} {route} {profile}", flush=True)
                 print(f"TOPIC_PASS {version} {mode} {route} {profile}", flush=True)
             if capable and peer.wait(timeout=30):
                 raise RuntimeError("Observer shutdown failed")
             if capable and mode == "plain":
-                for label in ("faults", "async-faults", "async-lost-commit"):
-                    for marker in Path(".").glob("fault.*"):
-                        marker.unlink()
-                    lose_commit = label == "async-lost-commit"
+                scenarios = (
+                    ("faults", None, "TOPIC_FAULT_PASS"),
+                    ("async-faults", "fault", "ASYNC_FAULT_PASS"),
+                    ("async-lost-commit", "lost", "ASYNC_COMMIT_LOSS_PASS"),
+                    ("async-batch-faults", "batch-fault", "BATCH_FAULT_PASS"),
+                    ("async-batch-lost-commit", "batch-lost", "BATCH_COMMIT_LOSS_PASS"),
+                )
+                for label, profile, marker in scenarios:
+                    for path in Path(".").glob("fault.*"):
+                        path.unlink()
+                    lose_commit = profile in ("lost", "batch-lost")
                     witness = start(label + "-witness", "-Dcoherence.distributed.localstorage=false",
                                     "-Dtest.proxy.enabled=false", "TopicFaultPeer", label)
                     wait_peer(witness, "fault.ready")
@@ -173,8 +189,8 @@ def test_release(args, release):
                         client_config.write("fault.xml")
                         tcp.find(".//port").text = str(proxy)
                         client_config.write("client.xml")
-                        if label != "faults":
-                            public_probe(args.public, "fault.xml", "lost" if lose_commit else "fault", label)
+                        if profile:
+                            public_probe(args.public, "fault.xml", profile, label)
                         else:
                             with Path("private-fault.log").open("w") as log:
                                 subprocess.run([str(args.client), "client.xml", "fault", "direct"], stdout=log,
@@ -182,9 +198,7 @@ def test_release(args, release):
                     log = Path(label + "-witness.log")
                     if witness.wait(timeout=30) or "FAULTS_VERIFIED" not in log.read_text(errors="replace"):
                         raise RuntimeError("Java could not verify fault outcomes")
-                    marker = {"faults": "TOPIC_FAULT_PASS", "async-faults": "ASYNC_FAULT_PASS",
-                              "async-lost-commit": "ASYNC_COMMIT_LOSS_PASS"}
-                    print(f"{marker[label]} {version}", flush=True)
+                    print(f"{marker} {version}", flush=True)
 
 
 def public_probe(client, source, profile, route):
@@ -205,7 +219,10 @@ def public_probe(client, source, profile, route):
                                 stdout=log, stderr=subprocess.STDOUT, timeout=100)
     text = path.read_text(errors="replace")
     expected = {"capable": "ASYNC_ROUND_TRIP", "legacy": "ASYNC_LEGACY_CACHE_VERIFIED",
-                "fault": "ASYNC_FAULTS", "lost": "ASYNC_LOST_COMMIT"}
+                "fault": "ASYNC_FAULTS", "lost": "ASYNC_LOST_COMMIT",
+                "batch-fault": "BATCH_FAULTS", "batch-lost": "BATCH_LOST_COMMIT"}
+    if profile == "capable" and "BATCH_VERIFIED" not in text:
+        raise RuntimeError(f"Public batch {route} exit {result.returncode}\n{text[-4000:]}")
     if result.returncode or expected[profile] not in text:
         raise RuntimeError(f"Public API {profile} {route} exit {result.returncode}\n{text[-4000:]}")
 

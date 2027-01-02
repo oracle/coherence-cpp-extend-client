@@ -74,7 +74,7 @@ static void testVectors()
                 Binary::create(Array<octet_t>::View(bytes)), ctx));
         };
     auto values = decode(encoded);
-    COH_ENSURE(values->length == 9);
+    COH_ENSURE(values->length == 15);
     Position zero{};
     COH_ENSURE(cast<PagedPosition::View>(values[0])->at(0) == zero);
     Position pos{0, 9007199254740997LL, 0};
@@ -90,10 +90,23 @@ static void testVectors()
         COH_ENSURE(result->confirms(true) == (i == 3 || i == 4));
         COH_ENSURE(!result->confirms(false));
         }
-    auto accepted = cast<PublishResult::View>(values[7]);
+    auto accepted = cast<SimplePublishResult::View>(values[7]);
     auto status = cast<PublisherStatus::View>(accepted->positions->get(0));
     COH_ENSURE(accepted->accepted == 1 && status->position->at(status->channel) == pos);
-    COH_ENSURE(cast<ReceiveResult::View>(values[8])->elements->isEmpty());
+    COH_ENSURE(cast<SimpleReceiveResult::View>(values[8])->elements->isEmpty());
+
+    auto partial = cast<SimplePublishResult::View>(values[9]);
+    partial->validate(0, 4);
+    COH_ENSURE(partial->remaining == 17 && partial->errors->exists(1) && partial->positions->exists(2));
+    auto sealed = cast<SimplePublishResult::View>(values[10]);
+    sealed->validate(0, 2);
+    sealed->validate(0, 1);
+    cast<SimplePublishResult::View>(values[11])->validate(0, 3);
+    refused([&]() { accepted->validate(0, 2); }); // incomplete Success
+    refused([&]() { partial->validate(1, 4); }); // wrong channel
+    refused([&]() { partial->validate(0, 2); }); // excess accepted count
+    for (size32_t i = 12; i <= 14; ++i) // missing, stray and overlapping indexes
+        refused([&]() { cast<SimplePublishResult::View>(values[i])->validate(0, i == 14 ? 1 : 3); });
 
     // Type 582 v1, property 0, Int32 zero. Omitting this property must
     // leave a valid channel zero, never the -1/null singleton.

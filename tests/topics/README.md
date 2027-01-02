@@ -47,3 +47,16 @@ local cancellation before dispatch, wait timeouts, and an applied commit
 whose acknowledgement is dropped. Each fault scenario runs with an
 independent Java witness. Its final durable count and the relay's actual
 mutation count must both match.
+
+The installed probe exercises bounded batches on both routes in every
+transport mode. Java seeds four messages for a bounded receive, verifies
+partial commit and redelivery through the C++ probe, then checks the final
+durable count. A second group compares each C++ publication position with
+its own delivery. A separate fixed-size page holds 62 of 64 entries before
+a four-value offer. The proxy must confirm two positions and leave two
+unconfirmed. Java checks the full stored sequence. Java-generated POF vectors
+also cover sparse errors, TopicFull, Retry and malformed indexes.
+
+Two additional plaintext scenarios with independent Java witnesses withhold
+a three-value publish reply or drop its cumulative commit reply. The relay
+counts exactly one offer and one commit in each scenario.

@@ -7,13 +7,16 @@
 #define COH_TOPIC_ASSIGNMENT_HPP
 
 #include "private/coherence/component/net/extend/topic/Topic.hpp"
+#include <algorithm>
 #include <atomic>
+#include <map>
 #include <mutex>
 
 COH_OPEN_NAMESPACE5(coherence,component,net,extend,topic)
 
-// Called on the service thread in frame order and by the subscriber thread.
-// Keep at most one pending delivery. A channel number is never a receipt.
+// The service thread binds one entire reply before application decoding.
+// A receipt identifies a poll across all owners. Each delivered position
+// additionally has to remain outstanding on its original channel.
 class Assignment
     {
     public:
@@ -21,7 +24,7 @@ class Assignment
             {
             std::lock_guard<std::mutex> lock(m_mutex);
             m_closed = true;
-            m_receipt = 0;
+            clear();
             }
 
         bool isRetired()
@@ -36,27 +39,42 @@ class Assignment
             COH_ENSURE(!m_closed);
             }
 
-        void beginReceive()
+        void beginReceive(size32_t limit = 1)
             {
             std::lock_guard<std::mutex> lock(m_mutex);
-            COH_ENSURE(!m_closed && !m_receipt && !m_waiting);
-            m_waiting = true;
+            COH_ENSURE(limit > 0 && limit <= maxBatchSize);
+            COH_ENSURE(!m_closed && m_pending.empty() && !m_limit);
+            m_limit = limit;
             }
 
         void empty()
             {
             std::lock_guard<std::mutex> lock(m_mutex);
-            COH_ENSURE(!m_closed && m_waiting);
-            m_waiting = false;
+            COH_ENSURE(!m_closed && m_limit);
+            m_limit = 0;
             }
 
         uint64_t deliver(Position position)
             {
+            return deliverBatch({position});
+            }
+
+        uint64_t deliverBatch(const std::vector<Position>& positions)
+            {
             std::lock_guard<std::mutex> lock(m_mutex);
-            COH_ENSURE(!m_closed && m_waiting && !m_receipt);
-            m_waiting = false;
+            COH_ENSURE(!m_closed && !positions.empty() && positions.size() <= m_limit);
+            // A cumulative commit is safe only for an ordered channel.
+            std::map<int32_t, Position> last;
+            for (const auto& pos : positions)
+                {
+                auto it = last.find(pos.channel);
+                if (it != last.end())
+                    COH_ENSURE(it->second.precedes(pos));
+                last[pos.channel] = pos;
+                }
+            m_pending = positions;
+            m_limit = 0;
             static std::atomic<uint64_t> next(0);
-            m_position = position;
             return m_receipt = ++next;
             }
 
@@ -67,39 +85,63 @@ class Assignment
             switch (ordinal)
                 {
                 case 1:
-                    if (m_receipt && !contains(m_position.channel))
-                        m_receipt = 0;
+                    removeIf([&](const Position& p) { return !contains(p.channel); });
                     break;
                 case 2:
                 case 8: // connector disconnected, TCP may still be live
-                    m_receipt = 0;
-                    m_waiting = false;
+                    clear();
                     break;
                 case 3:
                 case 4:
                     break;
                 default:
                     m_closed = true;
-                    m_receipt = 0;
+                    clear();
                 }
+            }
+
+        void checkBatch(uint64_t receipt, size_t count)
+            {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            COH_ENSURE(!m_closed && receipt && receipt == m_receipt && m_pending.size() == count);
             }
 
         bool current(const Delivery& element, bool consume = false)
             {
             std::lock_guard<std::mutex> lock(m_mutex);
-            if (!m_receipt || element.receipt != m_receipt || !(element.position == m_position))
+            const auto& pos = element.position;
+            if (!m_receipt || element.receipt != m_receipt ||
+                    std::find(m_pending.begin(), m_pending.end(), pos) == m_pending.end())
                 return false;
             if (consume)
-                m_receipt = 0;
+                removeIf([&](const Position& p)
+                    {
+                    return p.channel == pos.channel && !pos.precedes(p);
+                    });
             return true;
             }
 
     private:
+        template<class Predicate>
+        void removeIf(Predicate predicate)
+            {
+            m_pending.erase(std::remove_if(m_pending.begin(), m_pending.end(), predicate), m_pending.end());
+            if (m_pending.empty())
+                m_receipt = 0;
+            }
+
+        void clear()
+            {
+            m_receipt = 0;
+            m_pending.clear();
+            m_limit = 0;
+            }
+
         std::mutex m_mutex;
         bool m_closed = false;
-        bool m_waiting = false;
+        size32_t m_limit = 0;
         uint64_t m_receipt = 0;
-        Position m_position{};
+        std::vector<Position> m_pending;
     };
 
 COH_CLOSE_NAMESPACE5

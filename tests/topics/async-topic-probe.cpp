@@ -105,6 +105,125 @@ static Element::View readOne(Subscriber::Handle sub)
     COH_THROW (IllegalStateException::create("Expected one element"));
     }
 
+static ObjectArray::Handle sequence(int64_t start, size32_t count)
+    {
+    auto values = ObjectArray::create(count);
+    for (size32_t i = 0; i < count; ++i)
+        values[i] = Integer64::valueOf(start + i);
+    return values;
+    }
+
+static ReceiveBatch::View readBatch(Subscriber::Handle sub, size32_t limit)
+    {
+    assigned(sub);
+    for (int attempt = 0; attempt < 100; ++attempt)
+        {
+        auto batch = cast<ReceiveBatch::View>(sub->receiveBatch(limit)->get(20000));
+        COH_ENSURE(batch != NULL && batch->getSize() <= limit);
+        if (batch->getSize())
+            return batch;
+        Thread::sleep(100);
+        }
+    COH_THROW (IllegalStateException::create("Expected a non-empty batch"));
+    }
+
+static void checkBatch(ReceiveBatch::View batch, int64_t start, size32_t count)
+    {
+    COH_ENSURE(batch->getSize() == count);
+    for (size32_t i = 0; i < count; ++i)
+        {
+        auto row = batch->getElement(i);
+        COH_ENSURE(row->getChannel() == 1 && row->getTimestamp() > 0);
+        COH_ENSURE(cast<Integer64::View>(row->getValue())->getValue() == start + i);
+        if (i)
+            COH_ENSURE(!row->getPosition()->equals(batch->getElement(i - 1)->getPosition()));
+        }
+    }
+
+static void confirm(Subscriber::Handle sub, Element::View row)
+    {
+    auto result = cast<CommitResult::View>(sub->commit(row)->get(20000));
+    COH_ENSURE(result->isOwnershipConfirmed() && result->getPosition()->equals(row->getPosition()));
+    }
+
+static void batches(TopicService::Handle service, String::View route)
+    {
+    auto input = service->ensureTopic(COH_TO_STRING("async-batch-input-" << route));
+    auto first = input->createSubscriber("cpp");
+    refused([&]() { first->receiveBatch(0); });
+    refused([&]() { first->receiveBatch(maxBatchSize + 1); });
+    auto batch = readBatch(first, 3);
+    checkBatch(batch, 9007199254741001LL, 3);
+    refused([&]() { batch->getElement(3); });
+    refused([&]() { first->receive()->get(20000); });
+    confirm(first, batch->getElement(0));
+    refused([&]() { first->receiveBatch(1)->get(20000); });
+    first->close();
+
+    // Redeliver the two unsettled rows plus the one beyond the original poll.
+    auto second = input->createSubscriber("cpp");
+    auto replay = readBatch(second, maxBatchSize);
+    checkBatch(replay, 9007199254741002LL, 3);
+    for (size32_t i = 0; i < 2; ++i)
+        COH_ENSURE(replay->getElement(i)->getPosition()->equals(batch->getElement(i + 1)->getPosition()));
+    refused([&]() { second->commit(batch->getElement(1))->get(20000); });
+    confirm(second, replay->getElement(2));
+    refused([&]() { second->commit(replay->getElement(0))->get(20000); });
+    auto observer = Observer::create();
+    auto empty = cast<ReceiveBatch::View>(second->receiveBatch(2, observer)->get(20000));
+    COH_ENSURE(empty != NULL && empty->getSize() == 0);
+    input->release();
+
+    auto output = service->ensureTopic(COH_TO_STRING("async-batch-output-" << route));
+    output->ensureSubscriberGroup("cpp");
+    auto writer = output->createPublisher(1);
+    refused([&]() { writer->publishBatch(ObjectArray::create(0)); });
+    refused([&]() { writer->publishBatch(ObjectArray::create(maxBatchSize + 1)); });
+    auto values = sequence(9007199254741011LL, 3);
+    values[2] = NULL;
+    refused([&]() { writer->publishBatch(values); });
+    values[2] = Integer64::valueOf(9007199254741013LL);
+    auto offer = writer->publishBatch(values, observer);
+    values[0] = NULL; // The batch owns its array slots.
+    auto receipt = cast<PublishBatchResult::View>(offer->get(20000));
+    COH_ENSURE(receipt->getStatus() == PublishBatchResult::success && receipt->getSize() == 3);
+    COH_ENSURE(receipt->getAcceptedCount() == 3 && receipt->getRemainingCapacity() > 0);
+    refused([&]() { receipt->getOutcome(3); });
+    auto reader = output->createSubscriber("cpp");
+    auto delivered = readBatch(reader, 3);
+    checkBatch(delivered, 9007199254741011LL, 3);
+    for (size32_t i = 0; i < 3; ++i)
+        {
+        COH_ENSURE(receipt->getOutcome(i) == PublishBatchResult::confirmed && receipt->getError(i) == NULL);
+        COH_ENSURE(receipt->getPosition(i)->equals(delivered->getElement(i)->getPosition()));
+        confirm(reader, delivered->getElement(i));
+        }
+    output->release();
+
+    // The fixture has two slots left on the page. The Java observer must see
+    // exactly the prefix even though the caller submitted four values.
+    auto tiny = service->ensureTopic(COH_TO_STRING("async-tiny-" << route));
+    auto limited = tiny->createPublisher(1);
+    auto oversize = limited->publishBatch(sequence(9007199254741030LL, 12));
+    refused([&]() { oversize->get(20000); });
+    COH_ENSURE(oversize->getState() == Operation::failed && !oversize->isOutcomeUnknown());
+    COH_ENSURE(!limited->isClosed());
+    auto partial = limited->publishBatch(sequence(9007199254741021LL, 4), observer);
+    auto result = cast<PublishBatchResult::View>(partial->get(20000));
+    COH_ENSURE(!partial->isOutcomeUnknown() && result->getStatus() == PublishBatchResult::retry);
+    COH_ENSURE(result->getAcceptedCount() == 2 && result->getSize() == 4);
+    for (size32_t i = 0; i < 4; ++i)
+        {
+        auto expected = i < 2 ? PublishBatchResult::confirmed : PublishBatchResult::unconfirmed;
+        COH_ENSURE(result->getOutcome(i) == expected && result->getError(i) == NULL);
+        COH_ENSURE((result->getPosition(i) != NULL) == (i < 2));
+        }
+    limited->flush()->get(20000);
+    observer->waitFor(3);
+    tiny->release();
+    std::cout << "BATCH_VERIFIED" << std::endl;
+    }
+
 static void exchange(XmlElement::Handle xml, String::View route)
     {
     System::loadLibrary(NULL);
@@ -158,6 +277,7 @@ static void exchange(XmlElement::Handle xml, String::View route)
     COH_ENSURE(p1->getChannel() == 1 && p2->getChannel() == 1 && !p1->equals(p2));
     COH_ENSURE(!one->cancel() && !one->isOutcomeUnknown());
     observer->waitFor(2);
+    batches(service, route);
     auto closing = Observer::create(service);
     publisher->flush(closing)->get(20000);
     closing->waitFor(1);
@@ -236,6 +356,71 @@ static void lostCommit(XmlElement::View config)
     std::cout << "ASYNC_LOST_COMMIT" << std::endl;
     }
 
+static void batchFaults(XmlElement::View config, String::View name, bool loseCommit)
+    {
+    auto service = TopicService::create(config);
+    auto topic = service->ensureTopic(name);
+    auto writer = topic->createPublisher(1);
+    auto offered = writer->publishBatch(sequence(9007199254741031LL, 3));
+    for (int i = 0; i < 200; ++i)
+        {
+        if (std::ifstream("fault.applied") && (loseCommit || std::ifstream("fault.held")))
+            break;
+        Thread::sleep(50);
+        }
+    COH_ENSURE(std::ifstream("fault.applied").good());
+    if (loseCommit)
+        {
+        auto result = cast<PublishBatchResult::View>(offered->get(20000));
+        COH_ENSURE(result->getAcceptedCount() == 3);
+        }
+    else
+        {
+        COH_ENSURE(std::ifstream("fault.held").good());
+        auto queued = writer->publishBatch(sequence(42, 2));
+        COH_ENSURE(offered->cancel() && offered->isOutcomeUnknown());
+        COH_ENSURE(queued->getState() == Operation::cancelled && !queued->isOutcomeUnknown());
+        COH_ENSURE(writer->isClosed());
+        }
+
+    auto reader = topic->createSubscriber("fault");
+    auto rows = readBatch(reader, 3);
+    checkBatch(rows, 9007199254741031LL, 3);
+    if (!loseCommit)
+        {
+        // Coalesced disconnect and reallocation precede the ownership reply.
+        std::ofstream("fault.fence").close();
+        auto blocked = reader->commit(rows->getElement(2));
+        refused([&]() { blocked->get(20000); });
+        COH_ENSURE(!blocked->isOutcomeUnknown() && std::remove("fault.fence") == 0);
+        assigned(reader);
+        for (size32_t i = 0; i < 3; ++i)
+            refused([&]() { reader->commit(rows->getElement(i))->get(20000); });
+        reader->close();
+        reader = topic->createSubscriber("fault");
+        auto fresh = readBatch(reader, 3);
+        checkBatch(fresh, 9007199254741031LL, 3);
+        for (size32_t i = 0; i < 3; ++i)
+            COH_ENSURE(fresh->getElement(i)->getPosition()->equals(rows->getElement(i)->getPosition()));
+        rows = fresh;
+        }
+    auto commit = reader->commit(rows->getElement(2));
+    if (loseCommit)
+        {
+        refused([&]() { commit->get(20000); });
+        COH_ENSURE(commit->getState() == Operation::failed && commit->isOutcomeUnknown());
+        COH_ENSURE(reader->isClosed());
+        }
+    else
+        {
+        auto result = cast<CommitResult::View>(commit->get(20000));
+        COH_ENSURE(result->getStatus() == CommitResult::committed && !result->isOwnershipConfirmed());
+        }
+    service->close();
+    std::ofstream("fault.done").close();
+    std::cout << (loseCommit ? "BATCH_LOST_COMMIT" : "BATCH_FAULTS") << std::endl;
+    }
+
 static void legacy(XmlElement::View config)
     {
     CacheFactory::configure(CacheFactory::loadXmlFile("client.xml"));
@@ -264,7 +449,9 @@ int main(int argc, char** argv)
         COH_ENSURE(argc == 4);
         auto config = CacheFactory::loadXmlFile(String::create(argv[1]));
         std::string profile = argv[2];
-        if (profile == "lost")
+        if (profile == "batch-lost" || profile == "batch-fault")
+            batchFaults(config, String::create(argv[3]), profile == "batch-lost");
+        else if (profile == "lost")
             lostCommit(config);
         else if (profile == "fault")
             faults(config);

@@ -122,18 +122,28 @@ static Binary::View unpack(Binary::View element, Position& position, int64_t& ti
 
 void TopicResponse::run()
     {
-    if (isFailure() || !instanceof<ReceiveResult::View>(getResult()))
+    if (isFailure() || !instanceof<SimpleReceiveResult::View>(getResult()))
         return;
-    auto result = cast<ReceiveResult::View>(getResult());
+    auto result = cast<SimpleReceiveResult::View>(getResult());
     auto receiver = cast<TopicReceiver::Handle>(getChannel()->getReceiver());
     if (result->elements->isEmpty())
         {
         receiver->assignment.empty();
         return;
         }
-    auto binary = cast<Binary::View>(result->elements->iterator()->next());
-    value = unpack(binary, position, timestamp);
-    receipt = receiver->assignment.deliver(position);
+    auto binaries = ObjectArray::create(result->elements->size());
+    for (auto it = result->elements->iterator(); it->hasNext(); )
+        {
+        auto binary = cast<Binary::View>(it->next());
+        Position pos{};
+        int64_t timestamp = 0;
+        auto value = unpack(binary, pos, timestamp);
+        binaries[static_cast<size32_t>(positions.size())] = value;
+        positions.push_back(pos);
+        timestamps.push_back(timestamp);
+        }
+    values = binaries;
+    receipt = receiver->assignment.deliverBatch(positions);
     }
 
 static TopicRequest::Handle request(Channel::Handle channel, int32_t id)
@@ -333,59 +343,91 @@ static Object::Holder mutate(Session& session, TopicRequest::Handle req, Dispatc
 Position Topic::Publisher::publish(int32_t channel, Object::View value,
         Dispatch* dispatch, Serializer::View serializer)
     {
-    // Application serializers can call back into the SDK. Keep them
-    // outside the owner lock, then fence cancellation immediately before send.
+    auto values = ObjectArray::create(1);
+    values[0] = value;
+    auto result = publishBatch(channel, values, dispatch, serializer);
+    // A sealed page can return Retry with a confirmed last element.
+    COH_ENSURE(result->accepted == 1 && result->positions->exists(0));
+    return cast<PublisherStatus::View>(result->positions->get(0))->position->at(channel);
+    }
+
+SimplePublishResult::View Topic::Publisher::publishBatch(int32_t channel, ObjectArray::View values,
+        Dispatch* dispatch, Serializer::View serializer)
+    {
     COH_ENSURE(channel >= 0 && channel < m_owner->channels);
+    COH_ENSURE(values != NULL && values->length > 0 && values->length <= maxBatchSize);
     if (serializer == NULL)
         serializer = SystemPofContext::getInstance();
-    auto binary = SerializationHelper::toBinary(value, serializer);
-    COH_ENSURE(binary->length() <= m_owner->maxBytes);
+
+    // Encode every value before claiming the send. An invalid item or
+    // oversized batch cannot leave a partially dispatched prefix.
+    auto binaries = ArrayList::create();
+    int64_t budget = m_owner->maxBytes;
+    for (size32_t i = 0; i < values->length; ++i)
+        {
+        COH_ENSURE(values[i] != NULL);
+        auto binary = SerializationHelper::toBinary(values[i], serializer);
+        COH_ENSURE(binary->length() <= budget);
+        budget -= binary->length();
+        binaries->add(binary);
+        }
 
     std::lock_guard<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     session->receiver->assignment.check();
     auto req = request(session->channel, topic::publish);
     req->channel = channel;
-    req->value = binary;
-    auto result = cast<PublishResult::View>(mutate(*session, req, dispatch));
-    COH_ENSURE(result->channel == channel && result->accepted == 1 &&
-            result->status->name->equals("Success") &&
-            (result->errors == NULL || result->errors->isEmpty()) &&
-            result->positions->getSize() == 1);
-    auto status = cast<PublisherStatus::View>(result->positions->get(0));
-    COH_ENSURE(status->channel == channel && status->position->page >= 0 &&
-            status->position->offset >= 0);
-    return status->position->at(channel);
+    req->values = binaries;
+    auto result = cast<SimplePublishResult::View>(mutate(*session, req, dispatch));
+    result->validate(channel, values->length);
+    return result;
     }
 
 bool Topic::Subscriber::receive(Delivery& result, Dispatch* dispatch, Serializer::View serializer)
     {
+    auto rows = receiveBatch(1, dispatch, serializer);
+    if (rows.empty())
+        return false;
+    result = rows.front();
+    return true;
+    }
+
+std::vector<Delivery> Topic::Subscriber::receiveBatch(size32_t limit, Dispatch* dispatch,
+        Serializer::View serializer)
+    {
     std::unique_lock<std::mutex> guard(m_owner->lock);
     auto session = m_owner->session;
     auto& assignment = session->receiver->assignment;
+    auto req = request(session->channel, topic::receive);
+    req->limit = limit;
     if (dispatch)
         dispatch->begin(false);
-    assignment.beginReceive();
+    assignment.beginReceive(limit);
     try
         {
-        auto req = request(session->channel, topic::receive);
         auto pending = session->channel->send(cast<Request::Handle>(req));
         auto response = cast<TopicResponse::View>(pending->waitForResponse(15000));
-        auto batch = cast<ReceiveResult::View>(response->getResult());
+        auto batch = cast<SimpleReceiveResult::View>(response->getResult());
         if (batch->elements->isEmpty())
             {
             assignment.check();
-            return false;
+            return {};
             }
-        result.position = response->position;
-        result.timestamp = response->timestamp;
-        result.receipt = response->receipt;
         guard.unlock();
         if (serializer == NULL)
             serializer = SystemPofContext::getInstance();
-        result.value = SerializationHelper::fromBinary(response->value, serializer);
-        COH_ENSURE(result.value != NULL && assignment.current(result));
-        return true;
+        ObjectArray::View values = response->values;
+        std::vector<Delivery> rows;
+        rows.reserve(values->length);
+        for (size32_t i = 0; i < values->length; ++i)
+            {
+            auto value = SerializationHelper::fromBinary(cast<Binary::View>(values[i]), serializer);
+            COH_ENSURE(value != NULL);
+            rows.push_back({value, response->positions[i], response->timestamps[i], response->receipt});
+            }
+        // Revocation during decoding makes the entire local result stale.
+        assignment.checkBatch(response->receipt, rows.size());
+        return rows;
         }
     catch (...)
         {
@@ -451,7 +493,9 @@ Commit Topic::Subscriber::commit(const Delivery& element, Dispatch* dispatch)
     // The second entry is a possibly newer head. It never replaces the
     // position attached to this delivery.
     COH_ENSURE(result->matches(position));
-    bool current = assignment.current(element, true);
+    bool current = assignment.current(element, result->confirms(true));
+    if (result->status == CommitStatus::unowned)
+        assignment.event(1, [&](int32_t id) { return id != position.channel; });
     return {result->status, result->confirms(current), result->position != NULL, result->error};
     }
 

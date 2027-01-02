@@ -70,11 +70,67 @@ notifications. Supply a smaller or larger positive capacity when creating it.
 A closed owner or full queue rejects submission synchronously.
 
 Create the durable subscriber group **before publishing**. Process each
-element before committing it. This profile allows one outstanding delivery
-per subscriber. Commit is cumulative within its channel. Heartbeat explicitly
+element before committing it. This profile allows one outstanding poll result per
+subscriber. Commit is cumulative within its channel. Heartbeat explicitly
 during long idle periods. After loss or reassignment, close and reopen the
 subscriber to obtain a fresh delivery. The same channel number does not make
 an earlier receipt valid again. Compare positions only within a topic.
+
+## Bounded batches
+
+`publishBatch` and `receiveBatch` each submit one request and return the same
+`Operation` handle as the single-message API. Both accept 1 through
+`coherence::net::topic::maxBatchSize` (256) items. A batch occupies one
+operation slot. The publisher copies the array slots when you submit it.
+Keep the values immutable. Serialization and checking the proxy's total byte
+limit finish before the send, so a local encoding or size failure sends nothing.
+
+```cpp
+auto values = ObjectArray::create(2);
+values[0] = String::create("first");
+values[1] = String::create("second");
+auto offer = publisher->publishBatch(values);
+auto result = cast<PublishBatchResult::View>(offer->get());
+for (size32_t i = 0; i < result->getSize(); ++i)
+    {
+    if (result->getOutcome(i) == PublishBatchResult::confirmed)
+        std::cout << "Confirmed " << i << " on " << result->getPosition(i)->getChannel() << std::endl;
+    else if (result->getOutcome(i) == PublishBatchResult::rejected)
+        std::cerr << "Rejected " << i << " with " << result->getError(i) << std::endl;
+    else
+        std::cerr << "Unconfirmed " << i << std::endl;
+    }
+```
+
+A successful operation means a valid reply arrived. Inspect the individual
+outcomes before submitting more work that depends on the batch. The server's
+`getAcceptedCount()` covers the answered prefix, including any indexed errors.
+Only confirmed indexes have a position. The server can return `retry` when
+a page fills, even if the last value fit. `topicFull` can also follow partial
+acceptance. The remaining capacity is a hint in the topic's configured units.
+The client never splits or resends the batch. If a reply is lost, check
+`offer->isOutcomeUnknown()` and reconcile with durable state.
+
+```cpp
+auto poll = subscriber->receiveBatch(16);
+auto batch = cast<ReceiveBatch::View>(poll->get());
+for (size32_t i = 0; i < batch->getSize(); ++i)
+    {
+    auto row = batch->getElement(i);
+    std::cout << row->getValue() << std::endl; // process before committing
+    auto result = cast<CommitResult::View>(subscriber->commit(row)->get());
+    if (!result->isOwnershipConfirmed())
+        COH_THROW (IllegalStateException::create("Check group progress before continuing"));
+    }
+```
+
+A poll may return fewer items than requested. A confirmed empty poll returns
+a batch of size zero. A failed poll throws. Process entries in order within
+each channel. Committing a later entry also acknowledges earlier entries in
+that channel. You can commit the last processed element per channel after
+successfully processing its entire prefix. Settle all outstanding channels
+before another single or batch poll. To abandon outstanding messages, close
+and reopen the subscriber. Old elements cannot be committed by a new owner.
 
 ## Timeouts, cancellation and recovery
 
